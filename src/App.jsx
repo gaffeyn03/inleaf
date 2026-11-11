@@ -2026,9 +2026,8 @@ export default function App({ ctx = {} }) {
             </>
           )}
         </div>
-        <div className="il-brand">
+        <div className="il-brand" aria-label="inleaf" title="inleaf">
           <Brand size={29} />
-          inleaf
         </div>
       </header>
       {project ? (

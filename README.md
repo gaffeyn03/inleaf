@@ -6,18 +6,44 @@
 </p>
 
 <h1 align="center">inleaf</h1>
-<p align="center">Local LaTeX writing, PDF preview, and reviewable AI edits inside DeepSeek Harness.</p>
+<p align="center">把熟悉的 LaTeX 在线写作体验，带回本地工作台。</p>
 
-[English](#english) · [中文](#安装) · [MIT](LICENSE)
+[安装](#安装) · [使用说明](docs/workbench.md) · [English](#english) · [MIT](LICENSE)
 
-本地优先的 LaTeX 写作工作台。左侧文件与聊天，中间源码和模型输入框，右侧直接预览 PDF。支持六套配色，深色模式使用白色品牌图标。
+inleaf 是 DeepSeek Harness（DSH）中的本地 LaTeX 写作工作台，借鉴 Overleaf 的论文编辑流程与 Prism 的简洁布局，把编辑、编译、PDF 预览和 AI 助手放在同一个窗口。打开普通文件夹就能开始写作，源文件保存在自己电脑上；日常编辑和本地编译无需登录云端服务。
 
-- 本地项目、自动保存、源码补全、双向 PDF 定位、实时编译。
-- 使用 DSH 配置的模型和搜索；修改先预览 Diff，确认后写入并备份。
-- Tools 提供项目信息、版本、评论和有来源证据的文献核验。
-- Overleaf ZIP 导出/导入、发布基准与三方比较。
+一个人写作时，专注本地；需要多人协作时，把项目交给 Overleaf，完成后再把修改带回来。
 
-![Prism 深色工作台](docs/workspace.jpg)
+![inleaf 写作工作台](docs/workspace.jpg)
+
+## 写作所需，放在一起
+
+- **编辑与预览**：多文件标签、LaTeX 语法高亮与补全、搜索替换、章节大纲和自动保存。源码与 PDF 并排显示，支持双向定位；开启实时编译，停止输入后自动更新预览。
+- **AI 助手**：直接使用 DSH 配置的模型，在选区、当前文件或项目上下文中解释公式、润色文字、改写段落和排查编译错误。修改先显示 Diff，可选择片段应用，写入前创建恢复点。
+- **编译与公式**：支持本机 LaTeX 工具链。编译出错时，在预览区域查看日志、定位错误并请 AI 协助修复；公式面板可对照 LaTeX 源码与渲染效果。
+- **版本与评论**：为阶段性进展保存命名快照，对文件或选区添加评论、回复和标记解决。恢复版本前先检查差异。
+- **简洁界面**：左侧文件与聊天，中间编辑，右侧默认显示 PDF。需要时再打开 Tools；提供六套配色，深色主题自动切换白色图标。
+
+## 逐条核验文献，识别疑似幻觉引用
+
+AI 生成的参考文献可能看似完整，却存在虚构 DOI、题名拼接或作者年份不匹配。inleaf 的文献面板让核验回到可追溯的来源：
+
+1. 从 BibTeX 选区、当前文件或外部 `.bib` 文件导入参考文献，勾选需要核验的条目。
+2. 通过 Crossref 与 DSH 内置搜索检索来源，核对 DOI、题名、作者和年份，并由当前模型辅助分析证据。
+3. 逐条查看“已核实”“信息不一致”“暂未核实”或“核验失败”的结果、字段对比和来源链接；也可打开 Google Scholar 手动复核。
+
+**检索不到不等于文献虚构。** 核验用于发现疑似幻觉引用和书目信息错误，保留证据供作者判断。运行核验需要联网，所选书目信息会发送到相应检索服务及 DSH 配置的模型。
+
+## 本地写作，Overleaf 协作
+
+需要与导师或合作者一起修改时，无需改变平时的本地写作方式：
+
+1. **带出去**：预览待发布文件清单，排除构建产物、缓存和敏感配置后生成 ZIP，在浏览器中导入 Overleaf；也可下载 ZIP 手动上传。确认创建成功后保存发布基准。
+2. **一起修改**：在 Overleaf 中使用原有的在线协作流程。
+3. **带回来**：从 Overleaf 下载 source ZIP，在 inleaf 中导入。工作台比较发布基准、当前本地版本和导入版本，展示新增、修改、删除与冲突。
+4. **接着写**：选择应用的文件、解决冲突，确认后备份并更新本地项目。导入时也可选择同步项目名称，然后重新编译继续写作。
+
+这是可预览、可确认的 **ZIP 往返同步**，不是后台实时同步。同步内容是项目源文件；inleaf 的本地评论与 Overleaf 评论不会互相同步。
 
 ## 安装
 
@@ -76,7 +102,11 @@ Node.js 22+。Host 入口是 `index.js`，React 界面在 `src/`，编译、合�
 
 ## English
 
-inleaf is a local-first LaTeX workbench for DeepSeek Harness. It provides a source editor, live compilation, PDF preview with SyncTeX, model selection, reviewable AI diffs, local comments and versions, bibliography verification with evidence, and an Overleaf ZIP round trip with three-way comparison.
+inleaf brings an Overleaf- and Prism-inspired writing experience to a local LaTeX workbench inside DeepSeek Harness. Keep ordinary source files on your computer, edit alongside a live PDF preview, and use DSH's models for writing assistance with reviewable diffs. It includes formula previews, local versions and comments, and six themes.
+
+Check bibliography entries individually against Crossref and DSH search results, with source links and metadata comparisons to help identify potentially fabricated or incorrect references. Missing search results are not proof of fabrication.
+
+When collaboration is needed, export the project to Overleaf and save a baseline. Download the edited source ZIP afterward, preview a three-way comparison, resolve conflicts, and bring the changes back into your local project. This is an explicit ZIP round trip, not live background synchronization; comments are local to each workspace.
 
 Download the prebuilt `.tgz` from [Releases](https://github.com/gaffeyn03/inleaf/releases/latest), extract it, then run `sh install.sh` on macOS/Linux or `./install.ps1` on Windows x64. The installer reuses an existing complete TeX installation or downloads an official TinyTeX release, verifies its SHA-256, installs common English/Chinese/math/bibliography packages in a user-owned directory, and registers the DSH plugin. It needs network access during setup. A downloaded file cannot configure your computer until you run its installer.
 
