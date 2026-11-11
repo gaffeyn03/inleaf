@@ -204,6 +204,7 @@ export default function App({ ctx = {} }) {
   const [modal, setModal] = useState('');
   const [folder, setFolder] = useState('');
   const [newName, setNewName] = useState('');
+  const [renameFrom, setRenameFrom] = useState('');
   const [template, setTemplate] = useState('article');
   const [publish, setPublish] = useState(null);
   const [published, setPublished] = useState(false);
@@ -876,6 +877,32 @@ export default function App({ ctx = {} }) {
       setBusy('');
     }
   }
+  function openRename() {
+    setRenameFrom(active);
+    setNewName(active);
+    setModal('renameFile');
+  }
+  async function renameCurrentFile() {
+    const to = newName.trim();
+    if (!to || to === renameFrom || busy) return;
+    setBusy('重命名文件');
+    try {
+      await saveAll();
+      await request('renameFile', { id: project.id, from: renameFrom, to });
+      storeDocuments((prior) => {
+        const next = { ...prior };
+        if (next[renameFrom]) next[to] = { ...next[renameFrom], path: to };
+        delete next[renameFrom];
+        return next;
+      });
+      setActive(to);
+      setSelection(null);
+      await refresh();
+      setModal('');
+    } finally {
+      setBusy('');
+    }
+  }
   async function createFile() {
     const result = await request('createFile', { id: project.id, path: newName, text: '' });
     setTree(result.tree.files);
@@ -1332,6 +1359,8 @@ export default function App({ ctx = {} }) {
       open: '打开本地项目',
       newProject: '新建论文',
       newFile: '新建文件',
+      renameFile: '重命名文件',
+      collaboration: 'Overleaf 协作',
       publish: '与 Overleaf 协作',
       import: importReport?.recovery ? '审阅版本恢复' : '审阅导入的修改',
       settings: '工作台设置',
@@ -1415,6 +1444,48 @@ export default function App({ ctx = {} }) {
           onClick={safe(() => (modal === 'newProject' ? createProject() : openProject(folder)))}
         >
           {modal === 'newProject' ? '创建项目' : '打开项目'}
+        </Button>
+      );
+    } else if (modal === 'collaboration') {
+      body = (
+        <div className="il-collaboration-actions">
+          <Button icon="upload" onClick={safe(previewPublish)} disabled={!!busy}>
+            上传到 Overleaf
+          </Button>
+          <Button
+            icon="folder"
+            onClick={() => {
+              setImportReport(null);
+              setModal('import');
+            }}
+          >
+            从 Overleaf 导入 ZIP
+          </Button>
+        </div>
+      );
+    } else if (modal === 'renameFile') {
+      body = (
+        <>
+          <label className="il-label" htmlFor="il-rename-path">
+            文件名或项目相对路径
+          </label>
+          <input
+            id="il-rename-path"
+            autoFocus
+            className="il-field"
+            value={newName}
+            onChange={(event) => setNewName(event.target.value)}
+            onKeyDown={(event) => event.key === 'Enter' && safe(renameCurrentFile)()}
+          />
+        </>
+      );
+      footer = (
+        <Button
+          primary
+          onClick={safe(renameCurrentFile)}
+          disabled={!!busy || !newName.trim() || newName.trim() === renameFrom}
+        >
+          保存名称
         </Button>
       );
     } else if (modal === 'newFile') {
@@ -1800,23 +1871,7 @@ export default function App({ ctx = {} }) {
           {renderEditorPreferences()}
           <div className="il-section-title">文件管理</div>
           <div className="il-actions">
-            <Button
-              disabled={!active}
-              onClick={safe(async () => {
-                const to = window.prompt('新的项目相对路径', active);
-                if (!to || to === active) return;
-                await saveAll();
-                await request('renameFile', { id: project.id, from: active, to });
-                const previous = documents[active];
-                storeDocuments((prior) => {
-                  const next = { ...prior, [to]: previous };
-                  delete next[active];
-                  return next;
-                });
-                setActive(to);
-                await refresh();
-              })}
-            >
+            <Button disabled={!active} onClick={openRename}>
               重命名文件
             </Button>
             <Button
@@ -2003,12 +2058,12 @@ export default function App({ ctx = {} }) {
             <>
               <Button
                 icon="upload"
-                title="发布到 Overleaf"
-                aria-label="发布到 Overleaf"
-                onClick={safe(previewPublish)}
+                title="Overleaf 协作"
+                aria-label="Overleaf 协作"
+                onClick={() => setModal('collaboration')}
                 disabled={!!busy}
               >
-                <span className="il-wide-only">Overleaf</span>
+                <span className="il-wide-only">Overleaf 协作</span>
               </Button>
               <Button primary icon="play" onClick={safe(compile)} disabled={!!busy || compiling}>
                 {compiling ? '编译中' : '编译'}
@@ -2476,16 +2531,9 @@ export default function App({ ctx = {} }) {
         <span>
           <span className="il-dot" />
           {busy || '就绪'}
-          {project && (
-            <button
-              className="il-btn text"
-              style={{ minHeight: 18, padding: '0 4px', fontSize: 9 }}
-              onClick={() => {
-                setImportReport(null);
-                setModal('import');
-              }}
-            >
-              导入 Overleaf ZIP
+          {active && (
+            <button className="il-status-file" title="重命名当前文件" onClick={openRename}>
+              {active}
             </button>
           )}
         </span>

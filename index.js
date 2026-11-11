@@ -890,6 +890,8 @@ export function apply(ctx, rawConfig = {}) {
         await rename(from, to);
         if (record.mainFile === params.from) {
           record.mainFile = params.to;
+          const settings = await readProjectSettings(record.path);
+          await writeProjectSettings(record.path, { ...settings, mainFile: params.to });
           await registry.upsert(record);
         }
         return {

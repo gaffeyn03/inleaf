@@ -275,6 +275,19 @@ test('Host routes open projects and reject foreign origins', async () => {
     true,
   );
 });
+test('renaming preserves file contents, updates the main file and rejects overwrites', async () => {
+  const previousMain = (await action('refresh', { id })).project.mainFile;
+  await action('settings', { id, mainFile: 'main.tex' });
+  const before = await action('file', { id, path: 'main.tex' });
+  await action('renameFile', { id, from: 'main.tex', to: 'sections/renamed.tex' });
+  assert.equal((await action('file', { id, path: 'sections/renamed.tex' })).text, before.text);
+  assert.equal((await action('refresh', { id })).project.mainFile, 'sections/renamed.tex');
+  await assert.rejects(action('renameFile', { id, from: 'sections/renamed.tex', to: 'other.tex' }));
+  assert.equal((await action('file', { id, path: 'sections/renamed.tex' })).text, before.text);
+  await action('renameFile', { id, from: 'sections/renamed.tex', to: 'main.tex' });
+  assert.equal((await action('refresh', { id })).project.mainFile, 'main.tex');
+  await action('settings', { id, mainFile: previousMain });
+});
 test('comments persist anchors and replies and reject stale concurrent updates', async () => {
   const first = await action('commentUpdate', {
     id,

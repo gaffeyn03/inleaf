@@ -34,7 +34,7 @@
 
 ## 界面与文献核验
 
-顶栏右上角仅显示 inleaf 图标。左侧 Files / Chats 对应文件与聊天，支持新对话及本次打开期间切换对话。源码下方的圆角输入框提供上下文范围、处理方式、DSH 模型与推理等级选择。模型选择仅用于 inleaf 的请求。助手修改建议在左侧对应回复内展开后确认。Tools 关闭时直接显示 PDF，打开后显示项目信息、版本、评论和文献四个标签。编译成功时预览显示 PDF，失败时自动在同一页显示日志、可定位的错误和 AI 修复入口。点击右侧的编译状态，展开“实时编译”开关。实时编译按项目记住开关，停止输入约 1.5 秒后自动保存并编译，编译期间可继续编辑，后续改动会再次编译。
+顶栏右上角仅显示 inleaf 图标。左侧 Files / Chats 对应文件与聊天，支持新对话及本次打开期间切换对话。源码下方的圆角输入框提供上下文范围、处理方式、DSH 模型与推理等级选择。模型选择仅用于 inleaf 的请求。助手修改建议在左侧对应回复内展开后确认。Tools 关闭时直接显示 PDF，打开后显示项目信息、版本、评论和文献四个标签。编译成功时预览显示 PDF，失败时自动在同一页显示日志、可定位的错误和 AI 修复入口。底部“就绪”右侧显示当前文件路径，点击可重命名；设置中的重命名入口使用相同的工作台内对话框。顶栏“Overleaf 协作”统一提供上传和导入 ZIP 两个入口。点击右侧的编译状态，展开“实时编译”开关。实时编译按项目记住开关，停止输入约 1.5 秒后自动保存并编译，编译期间可继续编辑，后续改动会再次编译。
 
 编辑器通过快捷键控制字号、换行、加粗和斜体，设置页也提供外观选项。`Mod + Shift + M` 打开公式窗口，使用本地 KaTeX 渲染，可读取选区或从文中公式列表选择。替换前检查源文件对应范围是否仍与原公式一致。KaTeX 支持的命令范围与完整 LaTeX 工具链有差异，自定义宏或不支持的命令会显示具体错误，整篇文档仍通过本机 LaTeX 编译。
 
@@ -94,4 +94,4 @@ npm test
 
 设置 → 主题提供 Prism 深色（默认）、inleaf 浅色、GitHub 浅色、Nord、Solarized 浅色和 Solarized 深色。点击缩略图立即切换，选择保存在当前客户端本地，下次进入时恢复。主题统一覆盖源码语法高亮、聊天、Tools、日志与 Diff；PDF 纸张保持白色。
 
-Prism 深色依据 Prism 截图重新设计，并非官方主题包。经典主题在原有色板上调整了次要文字和状态色，以适配 inleaf 的界面及可读性：参考 [Nord 色板](https://www.nordtheme.com/docs/colors-and-palettes/)、[Solarized](https://ethanschoonover.com/solarized/) 和 [GitHub Primer 色彩规范](https://primer.style/product/getting-started/foundations/color-usage/)。
+inleaf 浅色采用参考 Overleaf 的绿色操作按钮、白色编辑区与中性灰侧栏。Nord 与 Solarized 主题采用更柔和的背景层次和降低饱和度的语法色，属于适配后的配色。Prism 深色依据 Prism 截图重新设计，并非官方主题包。经典主题在原有色板上调整了次要文字和状态色，以适配 inleaf 的界面及可读性：参考 [Nord 色板](https://www.nordtheme.com/docs/colors-and-palettes/)、[Solarized](https://ethanschoonover.com/solarized/) 和 [GitHub Primer 色彩规范](https://primer.style/product/getting-started/foundations/color-usage/)。
