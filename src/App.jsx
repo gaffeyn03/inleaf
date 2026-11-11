@@ -58,7 +58,7 @@ export function Icon({ name, size = 16 }) {
   );
 }
 export function Mark() {
-  return <Brand size={25} monochrome />;
+  return <Brand size={18} monochrome />;
 }
 const API = '/plugins/dsh-inleaf/api';
 async function hostRequest(action, params = {}) {
