@@ -288,6 +288,33 @@ test('renaming preserves file contents, updates the main file and rejects overwr
   assert.equal((await action('refresh', { id })).project.mainFile, 'main.tex');
   await action('settings', { id, mainFile: previousMain });
 });
+test('empty folders persist and folder renames preserve nested main files and media URLs', async () => {
+  const folderRoot = join(temporary, 'folder-project');
+  await mkdir(folderRoot);
+  const project = (await action('open', { path: folderRoot })).project;
+  const id = project.id;
+  await action('createFolder', { id, path: 'chapters/empty' });
+  assert.ok((await action('refresh', { id })).tree.directories.includes('chapters/empty'));
+  await assert.rejects(action('createFolder', { id, path: '../outside' }));
+  await assert.rejects(action('createFolder', { id, path: 'chapters/empty' }));
+  await action('createFile', { id, path: 'chapters/main.tex', text: 'paper' });
+  await action('settings', { id, mainFile: 'chapters/main.tex' });
+  await action('renameFile', { id, from: 'chapters', to: 'sections' });
+  assert.equal((await action('refresh', { id })).project.mainFile, 'sections/main.tex');
+  assert.ok((await action('refresh', { id })).tree.directories.includes('sections/empty'));
+  await assert.rejects(action('renameFile', { id, from: 'sections', to: 'sections/nested' }));
+  await writeFile(join(folderRoot, 'figure.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
+  await writeFile(join(folderRoot, 'reference.pdf'), '%PDF-1.4');
+  for (const [path, kind] of [
+    ['figure.png', 'image'],
+    ['reference.pdf', 'pdf'],
+  ]) {
+    const file = await action('file', { id, path });
+    assert.equal(file.kind, kind);
+    assert.equal(file.binary, true);
+    assert.ok(file.url.startsWith('/plugins/dsh-inleaf/raw?'));
+  }
+});
 test('comments persist anchors and replies and reject stale concurrent updates', async () => {
   const first = await action('commentUpdate', {
     id,

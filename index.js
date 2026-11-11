@@ -879,19 +879,30 @@ export function apply(ctx, rawConfig = {}) {
         );
         return { ...written, tree: await scanProject(record.path, record.mainFile) };
       }
+      case 'createFolder': {
+        const record = await loadProject(params.id);
+        const path = assertEditablePath(params.path);
+        const target = await safeTarget(record.path, path);
+        if (await pathExists(target)) throw new Error('That folder or file already exists');
+        await mkdir(dirname(target), { recursive: true });
+        await mkdir(target);
+        return { tree: await scanProject(record.path, record.mainFile) };
+      }
       case 'renameFile': {
         const record = await loadProject(params.id);
         assertEditablePath(params.from);
         assertEditablePath(params.to);
         const from = await safeTarget(record.path, params.from);
         const to = await safeTarget(record.path, params.to);
+        if (params.to.startsWith(params.from + '/'))
+          throw new Error('Cannot move a folder inside itself');
         if (await pathExists(to)) throw new Error('The destination already exists');
         await mkdir(dirname(to), { recursive: true });
         await rename(from, to);
-        if (record.mainFile === params.from) {
-          record.mainFile = params.to;
+        if (record.mainFile === params.from || record.mainFile?.startsWith(params.from + '/')) {
+          record.mainFile = params.to + record.mainFile.slice(params.from.length);
           const settings = await readProjectSettings(record.path);
-          await writeProjectSettings(record.path, { ...settings, mainFile: params.to });
+          await writeProjectSettings(record.path, { ...settings, mainFile: record.mainFile });
           await registry.upsert(record);
         }
         return {
@@ -1515,6 +1526,9 @@ export function apply(ctx, rawConfig = {}) {
                 '.jpeg': 'image/jpeg',
                 '.gif': 'image/gif',
                 '.webp': 'image/webp',
+                '.bmp': 'image/bmp',
+                '.tif': 'image/tiff',
+                '.tiff': 'image/tiff',
                 '.svg': 'image/svg+xml',
                 '.pdf': 'application/pdf',
               };

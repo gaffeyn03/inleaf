@@ -119,6 +119,8 @@ export default function App({ ctx = {} }) {
   const [project, setProject] = useState(null);
   const [recent, setRecent] = useState([]);
   const [tree, setTree] = useState([]);
+  const [directories, setDirectories] = useState([]);
+  const [media, setMedia] = useState(null);
   const [documents, setDocuments] = useState({});
   const [active, setActive] = useState('');
   const [busy, setBusy] = useState('');
@@ -354,6 +356,8 @@ export default function App({ ctx = {} }) {
     setMode('pdf');
     setSidebarTab('files');
     setTree(payload.tree?.files || []);
+    setDirectories(payload.tree?.directories || []);
+    setMedia(null);
     storeDocuments({});
     setActive('');
     setBuild(null);
@@ -473,16 +477,18 @@ export default function App({ ctx = {} }) {
     if (!latest.current.documents[path]) {
       const file = await request('file', { id: project.id, path });
       if (file.binary) {
-        if (file.kind === 'pdf') {
-          setBuild((prior) => ({ ...prior, pdfUrl: file.url }));
+        if (file.kind === 'pdf' || file.kind === 'image') {
+          setMedia({ path, kind: file.kind, url: file.url });
           setMode('pdf');
           setMobile('preview');
+          setModal('');
           return;
         }
-        throw new Error('该文件为图片或二进制文件，请使用项目目录中的原文件');
+        throw new Error('暂不支持预览此文件格式');
       }
       storeDocuments((prior) => ({ ...prior, [path]: { ...file, dirty: false } }));
     }
+    setMedia(null);
     setActive(path);
     setSelection(null);
     setModal('');
@@ -501,6 +507,7 @@ export default function App({ ctx = {} }) {
     if (!project) return;
     const payload = await request('refresh', { id: project.id });
     setTree(payload.tree.files);
+    setDirectories(payload.tree.directories || []);
     setProject(payload.project);
     refreshSymbols(project.id);
   }
@@ -516,6 +523,7 @@ export default function App({ ctx = {} }) {
     if (!state.project || state.busy || compileRunning.current) return;
     const target = state.project;
     const automatic = options.automatic === true;
+    if (!automatic) setMedia(null);
     compileRunning.current = true;
     lastCompileAttempt.current = { id: target.id, revision: state.editRevision };
     setCompiling(true);
@@ -877,9 +885,10 @@ export default function App({ ctx = {} }) {
       setBusy('');
     }
   }
-  function openRename() {
-    setRenameFrom(active);
-    setNewName(active);
+  function openRename(path = active) {
+    if (typeof path !== 'string') path = active;
+    setRenameFrom(path);
+    setNewName(path);
     setModal('renameFile');
   }
   async function renameCurrentFile() {
@@ -889,13 +898,21 @@ export default function App({ ctx = {} }) {
     try {
       await saveAll();
       await request('renameFile', { id: project.id, from: renameFrom, to });
-      storeDocuments((prior) => {
-        const next = { ...prior };
-        if (next[renameFrom]) next[to] = { ...next[renameFrom], path: to };
-        delete next[renameFrom];
-        return next;
-      });
-      setActive(to);
+      const renamed = (path) =>
+        path === renameFrom || path.startsWith(renameFrom + '/')
+          ? to + path.slice(renameFrom.length)
+          : path;
+      storeDocuments((prior) =>
+        Object.fromEntries(
+          Object.entries(prior).map(([path, value]) => [
+            renamed(path),
+            { ...value, path: renamed(path) },
+          ]),
+        ),
+      );
+      setActive((path) => renamed(path));
+      setCollapsed((prior) => new Set([...prior].map(renamed)));
+      setMedia(null);
       setSelection(null);
       await refresh();
       setModal('');
@@ -903,9 +920,16 @@ export default function App({ ctx = {} }) {
       setBusy('');
     }
   }
+  async function createFolder() {
+    if (!newName.trim()) return;
+    await request('createFolder', { id: project.id, path: newName.trim() });
+    await refresh();
+    setModal('');
+  }
   async function createFile() {
     const result = await request('createFile', { id: project.id, path: newName, text: '' });
     setTree(result.tree.files);
+    setDirectories(result.tree.directories || []);
     setModal('');
     await openFile(newName);
   }
@@ -926,7 +950,11 @@ export default function App({ ctx = {} }) {
   }
   const latestQuery = useRef(query);
   latestQuery.current = query;
-  const folderRows = new Map();
+  const folderRows = new Map(
+    directories
+      .filter((path) => !filter || path.toLowerCase().includes(filter.toLowerCase()))
+      .map((path) => [path, { path, folder: true }]),
+  );
   for (const file of tree.filter(
     (file) => !filter || file.path.toLowerCase().includes(filter.toLowerCase()),
   )) {
@@ -1252,6 +1280,27 @@ export default function App({ ctx = {} }) {
     );
   }
   function renderPreview() {
+    if (media)
+      return (
+        <div className="il-preview-content">
+          <div className="il-panel-toolbar">
+            <span>{media.path}</span>
+            <Button onClick={() => setMedia(null)}>返回编译预览</Button>
+          </div>
+          {media.kind === 'pdf' ? (
+            <Pdf key={media.url} url={media.url} Icon={Icon} />
+          ) : (
+            <div className="il-image-preview">
+              <img
+                src={media.url}
+                alt={media.path}
+                onError={() => notify('此图片格式无法在浏览器中解码，请转换为 PNG、JPEG 或 WebP')}
+              />
+            </div>
+          )}
+        </div>
+      );
+
     const failed = build?.ok === false;
     return (
       <div className={`il-preview-content${failed ? ' has-errors' : ''}`}>
@@ -1359,7 +1408,9 @@ export default function App({ ctx = {} }) {
       open: '打开本地项目',
       newProject: '新建论文',
       newFile: '新建文件',
-      renameFile: '重命名文件',
+      renameFile: '重命名文件或文件夹',
+      renameProject: '修改项目名称',
+      newFolder: '新建文件夹',
       collaboration: 'Overleaf 协作',
       publish: '与 Overleaf 协作',
       import: importReport?.recovery ? '审阅版本恢复' : '审阅导入的修改',
@@ -1462,6 +1513,32 @@ export default function App({ ctx = {} }) {
             从 Overleaf 导入 ZIP
           </Button>
         </div>
+      );
+    } else if (modal === 'renameProject' || modal === 'newFolder') {
+      const submit = async () => {
+        if (!newName.trim() || busy) return;
+        if (modal === 'newFolder') return createFolder();
+        await updateSettings({ name: newName.trim() });
+        setModal('');
+      };
+      body = (
+        <>
+          <label className="il-label">
+            {modal === 'newFolder' ? '文件夹名称或项目相对路径' : '项目名称'}
+          </label>
+          <input
+            autoFocus
+            className="il-field"
+            value={newName}
+            onChange={(event) => setNewName(event.target.value)}
+            onKeyDown={(event) => event.key === 'Enter' && safe(submit)()}
+          />
+        </>
+      );
+      footer = (
+        <Button primary disabled={!!busy || !newName.trim()} onClick={safe(submit)}>
+          {modal === 'newFolder' ? '创建文件夹' : '保存名称'}
+        </Button>
       );
     } else if (modal === 'renameFile') {
       body = (
@@ -2125,6 +2202,18 @@ export default function App({ ctx = {} }) {
                     </button>
                     <button
                       className="il-icon"
+                      title="新建文件夹"
+                      aria-label="新建文件夹"
+                      disabled={!!busy}
+                      onClick={() => {
+                        setNewName('');
+                        setModal('newFolder');
+                      }}
+                    >
+                      <Icon name="folder" size={14} />
+                    </button>
+                    <button
+                      className="il-icon"
                       title="刷新项目"
                       onClick={safe(refresh)}
                       disabled={!!busy}
@@ -2158,6 +2247,17 @@ export default function App({ ctx = {} }) {
                     .map((row) => (
                       <button
                         key={row.path}
+                        title={`${row.path} · 右键或 F2 重命名`}
+                        onContextMenu={(event) => {
+                          event.preventDefault();
+                          openRename(row.path);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === 'F2') {
+                            event.preventDefault();
+                            openRename(row.path);
+                          }
+                        }}
                         disabled={!!busy}
                         className={`il-tree-row${row.path === active ? ' active' : ''}`}
                         style={{ paddingLeft: 8 + (row.path.split('/').length - 1) * 12 }}
@@ -2249,10 +2349,20 @@ export default function App({ ctx = {} }) {
                       aria-selected={active === path}
                       className={`il-tab${active === path ? ' active' : ''}`}
                       onClick={() => {
+                        setMedia(null);
                         setActive(path);
                         setSelection(null);
                       }}
+                      onDoubleClick={() => openRename(path)}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        openRename(path);
+                      }}
                       onKeyDown={(event) => {
+                        if (event.key === 'F2') {
+                          event.preventDefault();
+                          openRename(path);
+                        }
                         if (event.key === 'Enter') setActive(path);
                       }}
                     >
@@ -2531,9 +2641,16 @@ export default function App({ ctx = {} }) {
         <span>
           <span className="il-dot" />
           {busy || '就绪'}
-          {active && (
-            <button className="il-status-file" title="重命名当前文件" onClick={openRename}>
-              {active}
+          {project && (
+            <button
+              className="il-status-file"
+              title="修改项目名称"
+              onClick={() => {
+                setNewName(project.name);
+                setModal('renameProject');
+              }}
+            >
+              {project.name}
             </button>
           )}
         </span>
