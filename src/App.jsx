@@ -217,6 +217,7 @@ export default function App({ ctx = {} }) {
   const creationLock = useRef(false);
   const treeRef = useRef(null);
   const [renameFrom, setRenameFrom] = useState('');
+  const [renameIsFolder, setRenameIsFolder] = useState(false);
   const [template, setTemplate] = useState('article');
   const [publish, setPublish] = useState(null);
   const [published, setPublished] = useState(false);
@@ -892,13 +893,17 @@ export default function App({ ctx = {} }) {
   function openRename(path = active) {
     if (typeof path !== 'string') path = active;
     setRenameFrom(path);
-    setNewName(path);
+    setRenameIsFolder(directories.includes(path));
+    setNewName(path.split('/').at(-1));
     setModal('renameFile');
   }
   async function renameCurrentFile() {
-    const to = newName.trim();
-    if (!to || to === renameFrom || busy) return;
-    setBusy('重命名文件');
+    const name = newName.trim();
+    if (!name || busy) return;
+    if (/[\\/]/.test(name) || ['.', '..'].includes(name)) throw new Error('名称不能包含路径分隔符');
+    const to = [...renameFrom.split('/').slice(0, -1), name].join('/');
+    if (to === renameFrom) return;
+    setBusy(renameIsFolder ? '重命名文件夹' : '重命名文件');
     try {
       await saveAll();
       await request('renameFile', { id: project.id, from: renameFrom, to });
@@ -1552,7 +1557,7 @@ export default function App({ ctx = {} }) {
     const titles = {
       open: '打开本地项目',
       newProject: '新建论文',
-      renameFile: '重命名文件或文件夹',
+      renameFile: renameIsFolder ? '重命名文件夹' : '重命名文件',
       renameProject: '修改项目名称',
       collaboration: 'Overleaf 协作',
       publish: '与 Overleaf 协作',
@@ -1684,7 +1689,7 @@ export default function App({ ctx = {} }) {
       body = (
         <>
           <label className="il-label" htmlFor="il-rename-path">
-            文件名或项目相对路径
+            {renameIsFolder ? '文件夹名称' : '文件名称'}
           </label>
           <input
             id="il-rename-path"
@@ -1700,7 +1705,7 @@ export default function App({ ctx = {} }) {
         <Button
           primary
           onClick={safe(renameCurrentFile)}
-          disabled={!!busy || !newName.trim() || newName.trim() === renameFrom}
+          disabled={!!busy || !newName.trim() || newName.trim() === renameFrom.split('/').at(-1)}
         >
           保存名称
         </Button>
