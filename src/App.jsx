@@ -207,6 +207,7 @@ export default function App({ ctx = {} }) {
   const [newName, setNewName] = useState('');
   const [creating, setCreating] = useState(null);
   const [selectedFolder, setSelectedFolder] = useState('');
+  const [selectedTreePath, setSelectedTreePath] = useState('');
   const creationLock = useRef(false);
   const [renameFrom, setRenameFrom] = useState('');
   const [template, setTemplate] = useState('article');
@@ -361,6 +362,7 @@ export default function App({ ctx = {} }) {
     setDirectories(payload.tree?.directories || []);
     setCreating(null);
     setSelectedFolder('');
+    setSelectedTreePath('');
     storeDocuments({});
     setActive('');
     setBuild(null);
@@ -484,6 +486,7 @@ export default function App({ ctx = {} }) {
       storeDocuments((prior) => ({ ...prior, [path]: { ...file, dirty: false } }));
     }
     setSelectedFolder(path.split('/').slice(0, -1).join('/'));
+    setSelectedTreePath(path);
     setActive(path);
     setSelection(null);
     setModal('');
@@ -910,6 +913,8 @@ export default function App({ ctx = {} }) {
         ),
       );
       setActive((path) => renamed(path));
+      setSelectedTreePath((path) => renamed(path));
+      setSelectedFolder((path) => renamed(path));
       setCollapsed((prior) => new Set([...prior].map(renamed)));
       setSelection(null);
       await refresh();
@@ -921,11 +926,23 @@ export default function App({ ctx = {} }) {
   function startCreate(kind) {
     setSidebarTab('files');
     setFilter('');
+    setCollapsed(
+      (prior) =>
+        new Set(
+          [...prior].filter(
+            (folder) => folder !== selectedFolder && !selectedFolder.startsWith(folder + '/'),
+          ),
+        ),
+    );
     setCreating({ kind, parent: selectedFolder, name: '', pending: false, error: '' });
   }
   async function finishCreate(event) {
     event.preventDefault();
     if (!creating?.name.trim() || creationLock.current) return;
+    if (/[\\/]/.test(creating.name.trim()) || ['.', '..'].includes(creating.name.trim())) {
+      setCreating({ ...creating, error: '请输入名称，不包含路径分隔符' });
+      return;
+    }
     creationLock.current = true;
     const path = [creating.parent, creating.name.trim()].filter(Boolean).join('/');
     setCreating((value) => ({ ...value, pending: true, error: '' }));
@@ -940,7 +957,13 @@ export default function App({ ctx = {} }) {
         (prior) => new Set([...prior].filter((folder) => !path.startsWith(folder + '/'))),
       );
       setCreating(null);
-      if (creating.kind === 'file') await openFile(path);
+      setSelectedTreePath(path);
+      if (creating.kind === 'folder') setSelectedFolder(path);
+      else {
+        const file = await request('file', { id: project.id, path });
+        if (!file.binary || ['pdf', 'image'].includes(file.kind)) await openFile(path);
+        else notify(`已创建 ${path}`);
+      }
     } catch (error) {
       setCreating((value) => value && { ...value, pending: false, error: error.message });
     } finally {
@@ -1291,6 +1314,46 @@ export default function App({ ctx = {} }) {
         </div>
         <pre>{build?.log || '暂无日志'}</pre>
       </div>
+    );
+  }
+  function renderCreation() {
+    return (
+      <form
+        key="__creating"
+        className="il-create-inline"
+        style={{ paddingLeft: 8 + (creating.parent ? creating.parent.split('/').length : 0) * 12 }}
+        onSubmit={finishCreate}
+      >
+        <div className="il-form-row">
+          <Icon name={creating.kind === 'folder' ? 'folder' : 'file'} size={14} />
+          <input
+            autoFocus
+            className="il-create-name"
+            aria-label={creating.kind === 'folder' ? '新文件夹名称' : '新文件名称'}
+            placeholder={creating.kind === 'folder' ? '文件夹名称' : '文件名.tex'}
+            value={creating.name}
+            disabled={creating.pending}
+            onChange={(event) => setCreating({ ...creating, name: event.target.value, error: '' })}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && !creating.pending) {
+                event.preventDefault();
+                setCreating(null);
+              }
+            }}
+          />
+        </div>
+        {!creating.error &&
+          creating.kind === 'file' &&
+          creating.name.trim() &&
+          !creating.name.includes('.') && (
+            <small className="il-create-hint">无后缀文件 · Enter 创建，Esc 取消</small>
+          )}
+        {creating.error && (
+          <small role="alert" className="il-create-error">
+            {creating.error}
+          </small>
+        )}
+      </form>
     );
   }
   function renderPreview() {
@@ -2160,7 +2223,8 @@ export default function App({ ctx = {} }) {
                   <div className="il-actions">
                     <button
                       className="il-icon"
-                      title="新建文件"
+                      title={`新建文件 · ${selectedFolder || '项目根目录'}`}
+                      aria-label="新建文件"
                       disabled={!!busy}
                       onClick={() => {
                         startCreate('file');
@@ -2170,7 +2234,7 @@ export default function App({ ctx = {} }) {
                     </button>
                     <button
                       className="il-icon"
-                      title="新建文件夹"
+                      title={`新建文件夹 · ${selectedFolder || '项目根目录'}`}
                       aria-label="新建文件夹"
                       disabled={!!busy}
                       onClick={() => {
@@ -2199,59 +2263,17 @@ export default function App({ ctx = {} }) {
                   />
                   <kbd>⌘P</kbd>
                 </div>
-                <div className="il-tree">
-                  {creating && (
-                    <form className="il-create-inline" onSubmit={finishCreate}>
-                      {creating.parent && <small>{creating.parent}/</small>}
-                      <div className="il-form-row">
-                        <Icon name={creating.kind === 'folder' ? 'folder' : 'file'} size={14} />
-                        <input
-                          autoFocus
-                          className="il-field"
-                          aria-label={creating.kind === 'folder' ? '新文件夹名称' : '新文件名称'}
-                          placeholder={
-                            creating.kind === 'folder' ? '文件夹名称' : '文件名，如 section.tex'
-                          }
-                          value={creating.name}
-                          disabled={creating.pending}
-                          onChange={(event) =>
-                            setCreating({ ...creating, name: event.target.value, error: '' })
-                          }
-                          onKeyDown={(event) => {
-                            if (event.key === 'Escape' && !creating.pending) {
-                              event.preventDefault();
-                              setCreating(null);
-                            }
-                          }}
-                        />
-                        <button
-                          type="submit"
-                          className="il-icon"
-                          title="创建（Enter）"
-                          disabled={creating.pending || !creating.name.trim()}
-                        >
-                          <Icon name="check" size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          className="il-icon"
-                          title="取消（Esc）"
-                          disabled={creating.pending}
-                          onClick={() => setCreating(null)}
-                        >
-                          <Icon name="close" size={14} />
-                        </button>
-                      </div>
-                      {creating.error && (
-                        <small role="alert" className="il-create-error">
-                          {creating.error}
-                        </small>
-                      )}
-                    </form>
-                  )}
-
-                  {rows
-                    .filter(
+                <div
+                  className="il-tree"
+                  onClick={(event) => {
+                    if (event.target === event.currentTarget) {
+                      setSelectedTreePath('');
+                      setSelectedFolder('');
+                    }
+                  }}
+                >
+                  {(() => {
+                    const visible = rows.filter(
                       (row) =>
                         filter ||
                         !row.path
@@ -2260,8 +2282,20 @@ export default function App({ ctx = {} }) {
                           .some((_, index, parts) =>
                             collapsed.has(parts.slice(0, index + 1).join('/')),
                           ),
-                    )
-                    .map((row) => (
+                    );
+                    if (creating)
+                      visible.splice(
+                        creating.parent
+                          ? visible.findIndex((row) => row.path === creating.parent) + 1
+                          : 0,
+                        0,
+                        { creating: true, path: '__creating' },
+                      );
+                    return visible;
+                  })().map((row) =>
+                    row.creating ? (
+                      renderCreation()
+                    ) : (
                       <button
                         key={row.path}
                         title={`${row.path} · 右键或 F2 重命名`}
@@ -2276,9 +2310,11 @@ export default function App({ ctx = {} }) {
                           }
                         }}
                         disabled={!!busy}
-                        className={`il-tree-row${row.path === active ? ' active' : ''}`}
+                        className={`il-tree-row${row.path === selectedTreePath ? ' active' : ''}`}
+                        aria-current={row.path === selectedTreePath ? 'true' : undefined}
                         style={{ paddingLeft: 8 + (row.path.split('/').length - 1) * 12 }}
                         onClick={safe(() => {
+                          setSelectedTreePath(row.path);
                           if (row.folder) {
                             setSelectedFolder(row.path);
                             setCollapsed((prior) => {
@@ -2307,7 +2343,8 @@ export default function App({ ctx = {} }) {
                         {row.path === project.mainFile && <span className="main">MAIN</span>}
                         {documents[row.path]?.dirty && <span className="il-dot" />}
                       </button>
-                    ))}
+                    ),
+                  )}
                 </div>
                 <div className="il-outline">
                   <div className="il-explorer-title">
@@ -2371,6 +2408,8 @@ export default function App({ ctx = {} }) {
                       className={`il-tab${active === path ? ' active' : ''}`}
                       onClick={() => {
                         setActive(path);
+                        setSelectedTreePath(path);
+                        setSelectedFolder(path.split('/').slice(0, -1).join('/'));
                         setSelection(null);
                       }}
                       onDoubleClick={() => openRename(path)}
@@ -2383,7 +2422,11 @@ export default function App({ ctx = {} }) {
                           event.preventDefault();
                           openRename(path);
                         }
-                        if (event.key === 'Enter') setActive(path);
+                        if (event.key === 'Enter') {
+                          setActive(path);
+                          setSelectedTreePath(path);
+                          setSelectedFolder(path.split('/').slice(0, -1).join('/'));
+                        }
                       }}
                     >
                       <span className={`il-file-type ${documents[path].binary ? '' : 'tex'}`}>
