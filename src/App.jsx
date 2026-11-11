@@ -120,7 +120,6 @@ export default function App({ ctx = {} }) {
   const [recent, setRecent] = useState([]);
   const [tree, setTree] = useState([]);
   const [directories, setDirectories] = useState([]);
-  const [media, setMedia] = useState(null);
   const [documents, setDocuments] = useState({});
   const [active, setActive] = useState('');
   const [busy, setBusy] = useState('');
@@ -285,7 +284,7 @@ export default function App({ ctx = {} }) {
     const state = latest.current;
     path = path || state.active;
     const current = state.documents[path];
-    if (!current || !current.dirty) return true;
+    if (!current || current.binary || !current.dirty) return true;
     if (current.conflict) throw new Error('磁盘文件已变化，请先处理冲突');
     if (pendingSaves.current.has(path)) {
       await pendingSaves.current.get(path);
@@ -362,7 +361,6 @@ export default function App({ ctx = {} }) {
     setDirectories(payload.tree?.directories || []);
     setCreating(null);
     setSelectedFolder('');
-    setMedia(null);
     storeDocuments({});
     setActive('');
     setBuild(null);
@@ -481,20 +479,11 @@ export default function App({ ctx = {} }) {
     if (!project || latest.current.busy) return;
     if (!latest.current.documents[path]) {
       const file = await request('file', { id: project.id, path });
-      if (file.binary) {
-        if (file.kind === 'pdf' || file.kind === 'image') {
-          setMedia({ path, kind: file.kind, url: file.url });
-          setMode('pdf');
-          setMobile('preview');
-          setModal('');
-          return;
-        }
+      if (file.binary && !['pdf', 'image'].includes(file.kind))
         throw new Error('暂不支持预览此文件格式');
-      }
       storeDocuments((prior) => ({ ...prior, [path]: { ...file, dirty: false } }));
     }
     setSelectedFolder(path.split('/').slice(0, -1).join('/'));
-    setMedia(null);
     setActive(path);
     setSelection(null);
     setModal('');
@@ -529,7 +518,6 @@ export default function App({ ctx = {} }) {
     if (!state.project || state.busy || compileRunning.current) return;
     const target = state.project;
     const automatic = options.automatic === true;
-    if (!automatic) setMedia(null);
     compileRunning.current = true;
     lastCompileAttempt.current = { id: target.id, revision: state.editRevision };
     setCompiling(true);
@@ -910,15 +898,19 @@ export default function App({ ctx = {} }) {
           : path;
       storeDocuments((prior) =>
         Object.fromEntries(
-          Object.entries(prior).map(([path, value]) => [
-            renamed(path),
-            { ...value, path: renamed(path) },
-          ]),
+          Object.entries(prior).map(([path, value]) => {
+            const next = { ...value, path: renamed(path) };
+            if (value.binary && value.url && renamed(path) !== path) {
+              const url = new URL(value.url, 'http://localhost');
+              url.searchParams.set('path', renamed(path));
+              next.url = url.pathname + url.search;
+            }
+            return [renamed(path), next];
+          }),
         ),
       );
       setActive((path) => renamed(path));
       setCollapsed((prior) => new Set([...prior].map(renamed)));
-      setMedia(null);
       setSelection(null);
       await refresh();
       setModal('');
@@ -1302,27 +1294,6 @@ export default function App({ ctx = {} }) {
     );
   }
   function renderPreview() {
-    if (media)
-      return (
-        <div className="il-preview-content">
-          <div className="il-panel-toolbar">
-            <span>{media.path}</span>
-            <Button onClick={() => setMedia(null)}>返回编译预览</Button>
-          </div>
-          {media.kind === 'pdf' ? (
-            <Pdf key={media.url} url={media.url} Icon={Icon} />
-          ) : (
-            <div className="il-image-preview">
-              <img
-                src={media.url}
-                alt={media.path}
-                onError={() => notify('此图片格式无法在浏览器中解码，请转换为 PNG、JPEG 或 WebP')}
-              />
-            </div>
-          )}
-        </div>
-      );
-
     const failed = build?.ok === false;
     return (
       <div className={`il-preview-content${failed ? ' has-errors' : ''}`}>
@@ -2399,7 +2370,6 @@ export default function App({ ctx = {} }) {
                       aria-selected={active === path}
                       className={`il-tab${active === path ? ' active' : ''}`}
                       onClick={() => {
-                        setMedia(null);
                         setActive(path);
                         setSelection(null);
                       }}
@@ -2416,7 +2386,9 @@ export default function App({ ctx = {} }) {
                         if (event.key === 'Enter') setActive(path);
                       }}
                     >
-                      <span className="il-file-type tex">{path.split('.').at(-1)}</span>
+                      <span className={`il-file-type ${documents[path].binary ? '' : 'tex'}`}>
+                        {path.split('.').at(-1)}
+                      </span>
                       {path.split('/').at(-1)}
                       {documents[path].dirty && <span className="il-dot" />}
                       <button
@@ -2488,7 +2460,23 @@ export default function App({ ctx = {} }) {
                     </div>
                   </div>
                 )}
-                {doc ? (
+                {doc?.binary ? (
+                  <div className="il-file-preview" aria-label={`文件预览 ${active}`}>
+                    {doc.kind === 'pdf' ? (
+                      <Pdf key={doc.url} url={doc.url} Icon={Icon} />
+                    ) : (
+                      <div className="il-image-preview">
+                        <img
+                          src={doc.url}
+                          alt={active}
+                          onError={() =>
+                            notify('此图片格式无法在浏览器中解码，请转换为 PNG、JPEG 或 WebP')
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
+                ) : doc ? (
                   <Editor
                     path={active}
                     text={doc.text}
@@ -2714,7 +2702,7 @@ export default function App({ ctx = {} }) {
                 {mobile === 'source' ? '查看预览' : '查看源码'}
               </button>
               {selection ? `Ln ${selection.startLine}` : ''}
-              {doc
+              {doc && !doc.binary
                 ? `${doc.text.trim().split(/\s+/).filter(Boolean).length} words · ${doc.text.length} 字符`
                 : ''}
               <span className="il-wide-mobile">UTF-8 · {project.engine || 'auto'}</span>

@@ -2652,3 +2652,12 @@ html[data-platform='darwin'] .il-header {
 .il-create-inline .il-create-error {
   color: var(--error);
 }
+
+.il-file-preview {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+  flex-direction: column;
+  background: var(--viewer);
+}
