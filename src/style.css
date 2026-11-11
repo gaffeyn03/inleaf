@@ -2640,8 +2640,9 @@ html[data-platform='darwin'] .il-header {
   font-size: 15px;
 }
 .il .il-create-inline .il-form-row {
-  height: 37px;
-  min-height: 37px;
+  height: 30px;
+  min-height: 30px;
+  align-items: center;
   gap: 7px;
   margin: 0;
   color: var(--muted);
@@ -2650,10 +2651,10 @@ html[data-platform='darwin'] .il-header {
   flex: 0 1 auto;
   max-width: calc(100% - 24px);
   min-width: 0;
-  height: 25px;
+  height: 22px;
   min-height: 0;
   box-sizing: border-box;
-  padding: 1px 0;
+  padding: 0;
   border: 0;
   border-bottom: 1px solid var(--accent);
   border-radius: 0;
@@ -2662,7 +2663,7 @@ html[data-platform='darwin'] .il-header {
   color: var(--ink);
   font-family: inherit;
   font-size: 15px;
-  line-height: 21px;
+  line-height: 20px;
   outline: none;
 }
 .il-create-inline small {
