@@ -1,6 +1,6 @@
 {
   "name": "dsh-inleaf",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "description": "本地 LaTeX 工作台，支持编译预览、AI 修改、公式渲染与有来源证据的文献核验。",
   "type": "module",
@@ -33,7 +33,8 @@
     "install.sh",
     "install.ps1",
     "LICENSE",
-    "docs/"
+    "docs/",
+    "chatgpt/"
   ],
   "dsh": {
     "bundle": {
@@ -56,7 +57,9 @@
     "setup": "node scripts/setup.mjs",
     "setup:tex": "node scripts/setup.mjs --tex-only",
     "doctor": "node scripts/setup.mjs --check",
-    "release:pack": "node scripts/release.mjs"
+    "release:pack": "node scripts/release.mjs",
+    "chatgpt": "node chatgpt/server.mjs",
+    "chatgpt:configure": "node chatgpt/configure.mjs"
   },
   "engines": {
     "node": ">=22"
@@ -87,9 +90,13 @@
     "url": "https://github.com/gaffeyn03/inleaf/issues"
   },
   "dependencies": {
-    "trash": "10.1.1"
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "trash": "10.1.1",
+    "zod": "4.6.7"
   },
   "bundleDependencies": [
-    "trash"
+    "trash",
+    "@modelcontextprotocol/sdk",
+    "zod"
   ]
 }

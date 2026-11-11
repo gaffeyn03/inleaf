@@ -596,3 +596,6 @@ System trash integration uses trash 10.1.1 (MIT), by Sindre Sorhus.
 Its native helpers and runtime dependencies are distributed in node_modules;
 see their bundled license files for the corresponding notices.
 Source: https://github.com/sindresorhus/trash
+
+ChatGPT adapter: @modelcontextprotocol/sdk (MIT) and zod (MIT).
+Bundled runtime dependency license files are included under node_modules.

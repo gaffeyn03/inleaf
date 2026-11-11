@@ -22,8 +22,8 @@ export default function ProjectTools({
   const [comments, setComments] = useState({ threads: [], revision: 0 });
   const [versions, setVersions] = useState([]);
   const [draft, setDraft] = useState('');
-  const [reply, setReply] = useState({});
-  const [showResolved, setShowResolved] = useState(false);
+  const [editingId, setEditingId] = useState('');
+  const [editingText, setEditingText] = useState('');
   const [pending, setPending] = useState(false);
   const [label, setLabel] = useState('');
   const [error, setError] = useState('');
@@ -69,7 +69,17 @@ export default function ProjectTools({
     });
     setComments(result);
   }
+  function deleteNote(note) {
+    if (editingId === note.id) {
+      setEditingId('');
+      setEditingText('');
+    }
+    run(() => updateComment({ operation: 'delete', threadId: note.id }));
+  }
   const disabled = pending || !!busy;
+  const notes = [...comments.threads].sort((left, right) =>
+    String(right.createdAt || '').localeCompare(String(left.createdAt || '')),
+  );
   return (
     <div className="il-project-tools">
       {error && (
@@ -175,106 +185,112 @@ export default function ProjectTools({
               });
             }}
           >
-            {active && (
-              <span className="il-comment-location">
-                {active}
-                {selection?.text ? ` · 第 ${selection.startLine} 行选区` : ''}
-              </span>
-            )}
+            <span className="il-comment-location">
+              {active
+                ? `${active}${selection?.text ? ` · 第 ${selection.startLine} 行选区` : ''}`
+                : '项目笔记'}
+            </span>
             {selection?.text && <blockquote>{selection.text.slice(0, 500)}</blockquote>}
             <textarea
               className="il-field"
-              aria-label="新评论"
-              placeholder="添加评论…"
+              aria-label="新笔记"
+              placeholder="写下这条笔记…"
               maxLength={5000}
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
             />
             <button className="il-btn primary" disabled={disabled || !draft.trim()}>
-              发表评论
+              添加笔记
             </button>
           </form>
-          <label className="il-resolved-filter">
-            <input
-              type="checkbox"
-              checked={showResolved}
-              onChange={(event) => setShowResolved(event.target.checked)}
-            />
-            显示已解决
-          </label>
-          {comments.threads
-            .filter((thread) => showResolved || !thread.resolved)
-            .map((thread) => (
-              <article
-                className={`il-comment-thread${thread.resolved ? ' resolved' : ''}`}
-                key={thread.id}
-              >
+          <div className="il-note-list">
+            {notes.map((note) => (
+              <article className="il-comment-thread" key={note.id}>
                 <header>
-                  {thread.anchor ? (
+                  {note.anchor ? (
                     <button
                       className="il-comment-anchor"
-                      onClick={() => run(() => openFile(thread.anchor.path, thread.anchor.line))}
+                      onClick={() => run(() => openFile(note.anchor.path, note.anchor.line))}
                     >
-                      {thread.anchor.path} · {thread.anchor.line}
+                      {note.anchor.path} · {note.anchor.line}
                     </button>
                   ) : (
-                    <span>项目评论</span>
+                    <span>项目笔记</span>
                   )}
-                  <button
-                    className="il-btn text"
-                    disabled={disabled}
-                    onClick={() =>
-                      run(() =>
-                        updateComment({
-                          operation: 'resolve',
-                          threadId: thread.id,
-                          resolved: !thread.resolved,
-                        }),
-                      )
-                    }
-                  >
-                    {thread.resolved ? '重新打开' : '解决'}
-                  </button>
-                </header>
-                {thread.anchor?.quote && <blockquote>{thread.anchor.quote}</blockquote>}
-                {thread.messages.map((message) => (
-                  <div className="il-comment-message" key={message.id}>
-                    <small>我 · {date(message.createdAt)}</small>
-                    <p>{message.text}</p>
+                  <div className="il-note-actions">
+                    {editingId !== note.id && (
+                      <button
+                        className="il-btn text"
+                        disabled={disabled}
+                        onClick={() => {
+                          setEditingId(note.id);
+                          setEditingText(note.text);
+                        }}
+                      >
+                        编辑
+                      </button>
+                    )}
+                    <button
+                      className="il-btn text"
+                      style={{ color: 'var(--red)' }}
+                      aria-label="删除笔记"
+                      disabled={disabled}
+                      onClick={() => deleteNote(note)}
+                    >
+                      删除
+                    </button>
                   </div>
-                ))}
-                <form
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    run(async () => {
-                      await updateComment({
-                        operation: 'reply',
-                        threadId: thread.id,
-                        text: reply[thread.id],
-                      });
-                      setReply((prior) => ({ ...prior, [thread.id]: '' }));
-                    });
-                  }}
-                >
-                  <textarea
-                    className="il-field"
-                    aria-label={`回复评论 ${thread.id}`}
-                    placeholder="回复…"
-                    maxLength={5000}
-                    value={reply[thread.id] || ''}
-                    onChange={(event) =>
-                      setReply((prior) => ({ ...prior, [thread.id]: event.target.value }))
-                    }
-                  />
-                  <button className="il-btn" disabled={disabled || !reply[thread.id]?.trim()}>
-                    回复
-                  </button>
-                </form>
+                </header>
+                {note.anchor?.quote && <blockquote>{note.anchor.quote}</blockquote>}
+                {editingId === note.id ? (
+                  <div className="il-note-edit">
+                    <textarea
+                      className="il-field"
+                      aria-label="编辑笔记"
+                      value={editingText}
+                      maxLength={5000}
+                      onChange={(event) => setEditingText(event.target.value)}
+                    />
+                    <div className="il-note-actions">
+                      <button
+                        className="il-btn text"
+                        disabled={disabled}
+                        onClick={() => {
+                          setEditingId('');
+                          setEditingText('');
+                        }}
+                      >
+                        取消
+                      </button>
+                      <button
+                        className="il-btn primary"
+                        disabled={disabled || !editingText.trim()}
+                        onClick={() =>
+                          run(async () => {
+                            await updateComment({
+                              operation: 'edit',
+                              threadId: note.id,
+                              text: editingText,
+                            });
+                            setEditingId('');
+                            setEditingText('');
+                          })
+                        }
+                      >
+                        保存
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="il-comment-message">
+                    <small>我 · {date(note.createdAt)}</small>
+                    <p>{note.text}</p>
+                  </div>
+                )}
               </article>
             ))}
-          {!comments.threads.some((thread) => showResolved || !thread.resolved) && (
-            <p className="il-panel-empty">暂无{showResolved ? '' : '未解决'}评论</p>
-          )}
+            {!notes.length && <p className="il-panel-empty">暂无笔记</p>}
+          </div>
         </>
       )}
     </div>

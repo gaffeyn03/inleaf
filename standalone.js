@@ -7,6 +7,9 @@ import { apply } from './index.js';
 export function startStandalone({
   port = Number(process.env.PORT || 3210),
   hostname = '127.0.0.1',
+  onTool,
+  quiet = false,
+  assistant = 'dsh',
 } = {}) {
   const routes = [];
   const secret = randomBytes(32).toString('hex');
@@ -31,7 +34,8 @@ export function startStandalone({
       },
     },
     tools: {
-      register() {
+      register(tool) {
+        onTool?.(tool);
         return () => {};
       },
     },
@@ -42,7 +46,7 @@ export function startStandalone({
       callback();
     },
   };
-  apply(context);
+  apply(context, { assistant });
   const server = createServer(async (request, response) => {
     try {
       if (request.headers.host !== address) {
@@ -72,7 +76,7 @@ export function startStandalone({
   return new Promise((resolve) => {
     server.listen(port, hostname, () => {
       address = `${hostname}:${server.address().port}`;
-      console.log(`inleaf http://${address}`);
+      if (!quiet) console.log(`inleaf http://${address}`);
       resolve({ server, url: `http://${address}` });
     });
     server.on('error', (error) => {

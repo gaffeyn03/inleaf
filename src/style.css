@@ -1414,6 +1414,116 @@ html[data-platform='darwin'] .il-header {
   gap: 18px;
   scroll-behavior: smooth;
 }
+.il-dsh-chat {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--bg);
+  padding: 20px 18px;
+}
+.il-dsh-chat-mark {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  color: white;
+  background: var(--green);
+}
+.il-dsh-chat h3 {
+  margin: 12px 0 7px;
+  font-size: 17px;
+  color: var(--ink);
+}
+.il-dsh-chat p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.75;
+}
+.il-dsh-chat-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 15px;
+}
+.il-chat-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+}
+.il-chat-header .il-btn {
+  font-size: 11px;
+  min-height: 26px;
+  padding: 0 8px;
+}
+.il-chat-empty {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+  padding: 8px 2px;
+}
+.il-chat-empty p {
+  margin: 0 0 10px;
+}
+.il-chat-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.il-chat-quick .il-btn {
+  font-size: 11px;
+  min-height: 26px;
+  padding: 0 8px;
+}
+.il-sidebar-composer {
+  border-top: 1px solid var(--line);
+  padding: 10px 12px 12px;
+  background: var(--paper);
+}
+.il-sidebar-composer textarea {
+  width: 100%;
+  min-height: 64px;
+  max-height: 160px;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--ink);
+  padding: 9px 10px;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.6;
+  outline: none;
+}
+.il-sidebar-composer textarea:focus {
+  border-color: var(--green);
+}
+.il-sidebar-composer-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.il-pending-proposals {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.il-pending-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: var(--muted);
+  font-size: 12px;
+}
 .il-chat-message {
   font-size: 15px;
   line-height: 1.85;
@@ -2168,6 +2278,16 @@ html[data-platform='darwin'] .il-header {
   gap: 8px;
   margin-bottom: 12px;
 }
+.il-note-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.il-note-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
 .il-comment-anchor {
   background: none;
   border: 0;
@@ -2732,4 +2852,35 @@ html[data-platform='darwin'] .il-header {
   overflow: hidden;
   flex-direction: column;
   background: var(--viewer);
+}
+
+.il-chat-empty {
+  display: grid;
+  place-items: center;
+  flex: 1;
+  min-height: 160px;
+  font-size: 18px;
+  color: var(--muted);
+  padding: 24px;
+}
+.il-sidebar-composer {
+  margin: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--composer);
+}
+.il-sidebar-composer textarea {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  resize: none;
+  min-height: 64px;
+  padding: 4px;
+}
+.il-chat-model-label {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

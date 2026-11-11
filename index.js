@@ -1,3 +1,4 @@
+import { createAgentChat } from './lib/agent-chat.js';
 import { moveToSystemTrash } from './lib/system-trash.js';
 import { verifyCitation } from './lib/citations.js';
 import { createOverleafBridge } from './lib/overleaf.js';
@@ -68,7 +69,7 @@ const ZIP_PATH = '/plugins/dsh-inleaf/zip';
 const RAW_PATH = '/plugins/dsh-inleaf/raw';
 const runFile = promisify(execFile);
 const ASSET_DIR = fileURLToPath(new URL('./web/', import.meta.url));
-const VERSION = '0.6.0';
+const VERSION = '0.7.0';
 
 const DEFAULT_CONFIG = {
   compileTimeoutMs: 180_000,
@@ -130,6 +131,23 @@ function projectView(record, settings = {}) {
   };
 }
 
+function commentNote(thread) {
+  const messages = Array.isArray(thread?.messages) ? thread.messages : [];
+  const text =
+    typeof thread?.text === 'string'
+      ? thread.text
+      : messages
+          .map((message) => String(message?.text || ''))
+          .filter(Boolean)
+          .join('\n\n');
+  return {
+    id: String(thread.id),
+    anchor: thread.anchor ?? null,
+    text,
+    createdAt: thread.createdAt || messages[0]?.createdAt || new Date(0).toISOString(),
+  };
+}
+
 function formatDiagnostics(result) {
   const lines = [];
   for (const error of result.errors ?? []) {
@@ -177,6 +195,62 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
     }),
   );
   let agents;
+  let sessions;
+  let workspaceRegistry;
+  const chatSessions = new Set();
+  const agentChat = createAgentChat({
+    getAgents: () => agents,
+    getSession: () => sessions,
+    readSessionId: async (project) => (await readProjectSettings(project.path)).chatSessionId,
+    writeSessionId: async (project, sessionId) => {
+      const settings = await readProjectSettings(project.path);
+      await writeProjectSettings(project.path, { ...settings, chatSessionId: sessionId });
+    },
+    onSession: (sessionId) => chatSessions.add(sessionId),
+  });
+  ctx.effect(() => () => agentChat.dispose());
+  ctx.effect(() => {
+    let active = true;
+    registry
+      .list()
+      .then(async (projects) => {
+        for (const project of projects) {
+          const settings = await readProjectSettings(project.path).catch(() => ({}));
+          if (active && settings.chatSessionId) chatSessions.add(settings.chatSessionId);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  });
+  ctx.inject(['tools'], (child) =>
+    child.effect(() => {
+      if (typeof child.tools.guard !== 'function') return () => {};
+      return child.tools.guard((execution) => {
+        const sessionId = execution.agent?.id;
+        if (!sessionId || !chatSessions.has(sessionId)) return undefined;
+        if (execution.name === 'inleaf') return undefined;
+        return '这是 inleaf 论文对话会话，只允许使用 inleaf 工具；修改需由人在工作台审阅。';
+      });
+    }),
+  );
+  ctx.inject(['sessions'], (child) =>
+    child.effect(() => {
+      sessions = child.sessions;
+      return () => {
+        sessions = undefined;
+      };
+    }),
+  );
+  ctx.inject(['workspaceRegistry'], (child) =>
+    child.effect(() => {
+      workspaceRegistry = child.workspaceRegistry;
+      return () => {
+        workspaceRegistry = undefined;
+      };
+    }),
+  );
   let defaultModel;
   ctx.inject(['llm'], (child) =>
     child.effect(() => {
@@ -288,6 +362,8 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
       latexmk: toolchain.latexmk ?? null,
       tectonic: toolchain.tectonic ?? null,
       llm: llm !== undefined,
+      agent: agents !== undefined,
+      assistant: config.assistant || 'dsh',
       citationSearch: typeof web?.search === 'function',
       model: selection === undefined ? null : `${selection.provider}/${selection.model}`,
     };
@@ -657,20 +733,22 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
       case 'comments': {
         const record = await loadProject(params.id);
         const settings = await readProjectSettings(record.path);
-        return { threads: settings.comments || [], revision: settings.commentsRevision || 0 };
+        return {
+          threads: (settings.comments || []).map(commentNote),
+          revision: settings.commentsRevision || 0,
+        };
       }
       case 'commentUpdate': {
         const record = await loadProject(params.id);
         const settings = await readProjectSettings(record.path);
         const revision = settings.commentsRevision || 0;
-        if (params.revision !== revision) throw new Error('评论已更新，请刷新后重试');
-        const threads = structuredClone(settings.comments || []);
-        const text = String(params.text || '').trim();
-        if (['add', 'reply'].includes(params.operation) && (!text || text.length > 5000))
-          throw new Error('评论请输入 1–5000 个字符');
+        if (params.revision !== revision) throw new Error('笔记已更新，请刷新后重试');
+        const threads = (settings.comments || []).map(commentNote);
         const now = new Date().toISOString();
         if (params.operation === 'add') {
-          if (threads.length >= 1000) throw new Error('项目评论数量已达上限');
+          const text = String(params.text || '').trim();
+          if (!text || text.length > 5000) throw new Error('笔记请输入 1–5000 个字符');
+          if (threads.length >= 1000) throw new Error('项目笔记数量已达上限');
           let anchor = null;
           if (params.anchor?.path) {
             const path = cleanRelativePath(params.anchor.path);
@@ -681,23 +759,20 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
               quote: String(params.anchor.quote || '').slice(0, 500),
             };
           }
-          threads.push({
-            id: randomUUID(),
-            anchor,
-            resolved: false,
-            createdAt: now,
-            messages: [{ id: randomUUID(), text, createdAt: now }],
-          });
-        } else {
+          threads.push({ id: randomUUID(), anchor, text, createdAt: now });
+        } else if (params.operation === 'edit') {
+          const text = String(params.text || '').trim();
+          if (!text || text.length > 5000) throw new Error('笔记请输入 1–5000 个字符');
           const thread = threads.find((item) => item.id === params.threadId);
-          if (!thread) throw new Error('评论不存在，请刷新');
-          if (params.operation === 'reply') {
-            if (thread.messages.length >= 100) throw new Error('此评论的回复数量已达上限');
-            thread.messages.push({ id: randomUUID(), text, createdAt: now });
-          } else if (params.operation === 'resolve') {
-            thread.resolved = params.resolved === true;
-          } else throw new Error('未知评论操作');
+          if (!thread) throw new Error('笔记不存在，请刷新');
+          thread.text = text;
           thread.updatedAt = now;
+        } else if (params.operation === 'delete') {
+          const index = threads.findIndex((thread) => thread.id === params.threadId);
+          if (index < 0) throw new Error('笔记不存在，请刷新');
+          threads.splice(index, 1);
+        } else {
+          throw new Error('未知笔记操作');
         }
         await writeProjectSettings(record.path, {
           ...settings,
@@ -1140,9 +1215,23 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
           citationRuns.delete(verificationId);
         }
       }
-      case 'cancelAI': {
-        aiRuns.get(params.id)?.abort();
-        return { cancelled: true };
+      case 'chatSession': {
+        const record = await loadProject(params.id);
+        if (workspaceRegistry?.create) await workspaceRegistry.create(record.path).catch(() => {});
+        return agentChat.ensure(record, params);
+      }
+      case 'chatState': {
+        const record = await loadProject(params.id);
+        return agentChat.state(record, params);
+      }
+      case 'chatSend': {
+        const record = await loadProject(params.id);
+        if (workspaceRegistry?.create) await workspaceRegistry.create(record.path).catch(() => {});
+        return agentChat.send(record, params);
+      }
+      case 'chatCancel': {
+        const record = await loadProject(params.id);
+        return agentChat.cancel(record);
       }
       case 'aiPropose': {
         const record = await loadProject(params.id);
@@ -1434,9 +1523,14 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
                 : undefined;
               if (proposalProject && params.id && proposalProject !== params.id)
                 throw new Error('Proposal does not belong to this project');
-              const data = ['cancelAI', 'verifyCitation', 'cancelCitationVerify'].includes(
-                body.action,
-              )
+              const data = [
+                'chatSession',
+                'chatState',
+                'chatSend',
+                'chatCancel',
+                'verifyCitation',
+                'cancelCitationVerify',
+              ].includes(body.action)
                 ? await dispatch(body.action, params)
                 : await locked(params.id ?? proposalProject ?? 'registry', () =>
                     dispatch(body.action, params),

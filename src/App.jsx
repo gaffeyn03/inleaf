@@ -110,7 +110,6 @@ function Diff({ text }) {
 export default function App({ ctx = {} }) {
   const request = (action, params = {}) =>
     hostRequest(action, {
-      model: selectedModel || undefined,
       ...params,
       sessionId:
         ctx.get?.('uiWorkspace')?.mainReference?.sessionId ??
@@ -128,61 +127,10 @@ export default function App({ ctx = {} }) {
   const [mode, setMode] = useState('pdf');
   const [sidebarTab, setSidebarTab] = useState('files');
   const [toolTab, setToolTab] = useState('info');
-  const [selectedModel, setSelectedModel] = useState(null);
-  const [modelCatalog, setModelCatalog] = useState([]);
-  const [modelInfo, setModelInfo] = useState(null);
-  const [modelError, setModelError] = useState('');
-  const [chatId, setChatId] = useState('first');
-  const [chats, setChats] = useState([{ id: 'first', title: '新对话', messages: [] }]);
-  const messages = chats.find((chat) => chat.id === chatId)?.messages || [];
-  function setMessages(update) {
-    setChats((prior) =>
-      prior.map((chat) => {
-        if (chat.id !== chatId) return chat;
-        const next = typeof update === 'function' ? update(chat.messages) : update;
-        return {
-          ...chat,
-          messages: next,
-          title: next.find((item) => item.role === 'user')?.text.slice(0, 24) || '新对话',
-        };
-      }),
-    );
-  }
-  function newChat() {
-    const id = crypto.randomUUID();
-    setChats((prior) => [...prior, { id, title: '新对话', messages: [] }]);
-    setChatId(id);
-    setInstruction('');
-    setSidebarTab('chats');
-  }
-  async function loadModels() {
-    try {
-      const result = await request('models');
-      setModelCatalog(result.providers || []);
-      setModelError(result.errors?.join('\n') || '');
-    } catch (error) {
-      setModelError(error.message);
-    }
-  }
-  useEffect(() => {
-    loadModels();
-  }, []);
-  useEffect(() => {
-    let alive = true;
-    request('modelInfo', { model: selectedModel })
-      .then((info) => {
-        if (alive) setModelInfo(info);
-      })
-      .catch((error) => {
-        if (alive) {
-          setModelInfo(null);
-          setModelError(error.message);
-        }
-      });
-    return () => {
-      alive = false;
-    };
-  }, [selectedModel?.provider, selectedModel?.model]);
+  const [chatMessages, setChatMessages] = useState([]);
+  const [chatRunning, setChatRunning] = useState(false);
+  const [chatError, setChatError] = useState('');
+  const [chatInput, setChatInput] = useState('');
   const [mobile, setMobile] = useState('source');
   const [ratio, setRatio] = useState(0.5);
   const [build, setBuild] = useState(null);
@@ -195,11 +143,6 @@ export default function App({ ctx = {} }) {
   const [selection, setSelection] = useState(null);
   const [proposals, setProposals] = useState([]);
   const [selectedHunks, setSelectedHunks] = useState({});
-  const [repairReply, setRepairReply] = useState(null);
-  const [instruction, setInstruction] = useState('');
-  const [scope, setScope] = useState('file');
-  const [contextFiles, setContextFiles] = useState([]);
-  const [aiMode, setAiMode] = useState('edit');
   const [filter, setFilter] = useState('');
   const [collapsed, setCollapsed] = useState(new Set());
   const [modal, setModal] = useState('');
@@ -263,9 +206,6 @@ export default function App({ ctx = {} }) {
   const timer = useRef(null);
   const doc = documents[active];
   const hasEditorConflict = Object.values(documents).some((document) => document.conflict);
-  useEffect(() => {
-    if (sidebarTab === 'chats') chatEnd.current?.scrollIntoView({ block: 'end' });
-  }, [messages.length, busy, sidebarTab, chatId]);
   const notify = useCallback((message) => {
     setToast(String(message));
     clearTimeout(timer.current);
@@ -280,6 +220,53 @@ export default function App({ ctx = {} }) {
         notify(error.message);
       }
     };
+  useEffect(() => {
+    if (!project || sidebarTab !== 'chats' || !capabilities.agent) return undefined;
+    let alive = true;
+    let chatPending = false;
+    let proposalPending = false;
+    const refreshChat = () => {
+      if (chatPending) return;
+      chatPending = true;
+      request('chatState', { id: project.id, path: active || project.mainFile })
+        .then((result) => {
+          if (!alive) return;
+          setChatMessages(result.messages || []);
+          setChatRunning(!!result.running);
+          setChatError('');
+        })
+        .catch((error) => {
+          if (alive) setChatError(error.message);
+        })
+        .finally(() => {
+          chatPending = false;
+        });
+    };
+    const refreshProposals = () => {
+      if (proposalPending) return;
+      proposalPending = true;
+      request('proposals', { id: project.id })
+        .then((result) => {
+          if (alive) setProposals(result.proposals);
+        })
+        .catch(() => {})
+        .finally(() => {
+          proposalPending = false;
+        });
+    };
+    refreshChat();
+    refreshProposals();
+    const chatInterval = setInterval(refreshChat, 800);
+    const proposalInterval = setInterval(refreshProposals, 4000);
+    return () => {
+      alive = false;
+      clearInterval(chatInterval);
+      clearInterval(proposalInterval);
+    };
+  }, [project?.id, sidebarTab, active, capabilities.agent]);
+  useEffect(() => {
+    if (sidebarTab === 'chats') chatEnd.current?.scrollIntoView({ block: 'end' });
+  }, [chatMessages.length, chatRunning, sidebarTab]);
   const updateDoc = (path, update) =>
     storeDocuments((prior) => ({ ...prior, [path]: { ...prior[path], ...update } }));
   const refreshSymbols = useCallback(async (id) => {
@@ -376,9 +363,10 @@ export default function App({ ctx = {} }) {
     setBuild(null);
     setSelection(null);
     setProposals([]);
-    setChats([{ id: 'first', title: '新对话', messages: [] }]);
-    setChatId('first');
-    setRepairReply(null);
+    setChatMessages([]);
+    setChatRunning(false);
+    setChatError('');
+    setChatInput('');
     setFilter('');
     setSymbols({ headings: [], citations: [], labels: [] });
     setCapabilities(payload.capabilities || { engines: [] });
@@ -675,51 +663,95 @@ export default function App({ ctx = {} }) {
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', stop);
   }
-  async function propose(options = {}) {
-    const task = options.instruction ?? instruction;
-    const chosenScope = options.scope ?? scope;
-    if (!task.trim() || !project || latest.current.busy) return;
-    if (chosenScope === 'selection' && !selection?.text) throw new Error('请先选择文字或公式');
-    if (chosenScope === 'files' && contextFiles.length === 0) throw new Error('请选择上下文文件');
-    await saveAll();
-    const userMessage = { id: crypto.randomUUID(), role: 'user', text: task };
-    setMessages((prior) => [...prior, userMessage]);
-    if (!options.preview) setSidebarTab('chats');
-    setBusy('AI 正在处理');
+  async function sendChat(preset) {
+    const text = String(preset ?? chatInput).trim();
+    if (!text || !project || chatRunning) return;
+    setChatInput('');
+    setChatError('');
     try {
-      const result = await request('aiPropose', {
+      await saveAll();
+    } catch (error) {
+      setChatError(error.message);
+      return;
+    }
+    setChatMessages((prior) => [...prior, { id: `local:${Date.now()}`, role: 'user', text }]);
+    setChatRunning(true);
+    try {
+      const result = await request('chatSend', {
         id: project.id,
         path: active || project.mainFile,
-        scope: chosenScope,
-        paths: contextFiles,
-        selection: chosenScope === 'selection' ? selection : undefined,
-        instruction: task,
-        mode: options.mode ?? aiMode,
-        history: messages.map(({ role, text }) => ({ role, text })),
+        instruction: text,
+        selection: selection?.text ? selection : undefined,
       });
-      setProposals((prior) => [result, ...prior.filter((item) => item.id !== result.id)]);
-      setMessages((prior) => [
-        ...prior,
-        { id: crypto.randomUUID(), role: 'assistant', text: result.message, proposalId: result.id },
-      ]);
-      if (options.preview) {
-        setRepairReply(result);
-        setMode('pdf');
-      } else {
-        setSidebarTab('chats');
-      }
-      setInstruction('');
+      setChatRunning(!!result?.running);
     } catch (error) {
-      setMessages((prior) => [
-        ...prior,
-        { id: crypto.randomUUID(), role: 'assistant', text: error.message, error: true },
-      ]);
-      if (options.preview)
-        setRepairReply({ id: null, message: error.message, files: [], error: true });
-      throw error;
+      setChatError(error.message);
+      setChatRunning(false);
+    }
+  }
+  async function cancelChat() {
+    if (!project) return;
+    try {
+      const result = await request('chatCancel', { id: project.id });
+      if (result?.messages) setChatMessages(result.messages);
+      setChatRunning(!!result?.running);
+    } catch (error) {
+      setChatError(error.message);
+    }
+  }
+  async function newChat() {
+    if (!project || busy || chatRunning) return;
+    setBusy('新建对话');
+    try {
+      await saveAll();
+      await request('chatSession', {
+        id: project.id,
+        path: active || project.mainFile,
+        fresh: true,
+      });
+      setChatMessages([]);
+      setChatError('');
+      setChatInput('');
+      setChatRunning(false);
+      setSidebarTab('chats');
+    } catch (error) {
+      setChatError(error.message);
     } finally {
       setBusy('');
     }
+  }
+  async function openConversation(options = {}) {
+    if (!project || busy) return null;
+    const instruction = String(options.instruction || '').trim();
+    setBusy('打开 DSH 对话');
+    try {
+      await saveAll();
+      const result = await request('chatSession', {
+        id: project.id,
+        path: active || project.mainFile,
+        instruction: instruction || undefined,
+        selection: selection?.text ? selection : undefined,
+        fresh: options.fresh === true,
+      });
+      if (!result?.sessionId) throw new Error('未能创建 DSH 对话');
+      if (!ctx.uiWorkspace?.openSession) throw new Error('当前 DSH 环境不支持打开内置对话');
+      ctx.uiWorkspace.openSession(result.sessionId);
+      return result;
+    } catch (error) {
+      notify(error.message);
+      return null;
+    } finally {
+      setBusy('');
+    }
+  }
+  async function propose(options = {}) {
+    const task = String(options.instruction ?? '').trim();
+    if (!task) {
+      setSidebarTab('chats');
+      return;
+    }
+    await sendChat(task);
+    setSidebarTab('chats');
   }
   async function applyProposal(proposal, all) {
     const rebuild = mode === 'pdf' && build?.ok === false;
@@ -875,10 +907,8 @@ export default function App({ ctx = {} }) {
     }
   }
   function ask(preset) {
-    setInstruction(preset);
-    setScope(selection?.text ? 'selection' : 'file');
-    setSidebarTab('chats');
     setMobile('source');
+    propose({ instruction: preset }).catch((error) => notify(error.message));
   }
   async function createProject() {
     setBusy('创建项目');
@@ -1109,196 +1139,111 @@ export default function App({ ctx = {} }) {
   });
 
   function renderAI() {
-    const orphaned = proposals.filter(
-      (proposal) =>
-        proposal.files.length &&
-        !chats.some((chat) => chat.messages.some((message) => message.proposalId === proposal.id)),
-    );
+    const pendingProposals = proposals.filter((proposal) => proposal.files.length);
     return (
       <div className="il-assistant">
-        <div className="il-chat-scroll" aria-label="助手对话">
-          {messages.map((message) => {
-            const proposal = proposals.find((proposal) => proposal.id === message.proposalId);
-            return (
-              <article
-                className={`il-chat-message ${message.role}${message.error ? ' error' : ''}`}
-                key={message.id}
-              >
-                <div className="il-chat-text">{message.text}</div>
-                {proposal?.files.length > 0 && (
-                  <details className="il-chat-changes">
-                    <summary>
-                      查看修改 · {proposal.files.map((file) => file.path).join('、')}
-                    </summary>
-                    {renderProposalChanges([proposal])}
-                  </details>
-                )}
-              </article>
-            );
-          })}
-          {orphaned.map((proposal) => (
-            <article className="il-chat-message assistant" key={proposal.id}>
-              <div className="il-chat-text">{proposal.message}</div>
-              <details className="il-chat-changes">
-                <summary>查看待确认修改</summary>
-                {renderProposalChanges([proposal])}
-              </details>
+        <div className="il-chat-header">
+          <span>{capabilities.assistant === 'chatgpt' ? 'ChatGPT' : '对话'}</span>
+          <button
+            className="il-icon"
+            title="在 DSH 中打开此对话"
+            aria-label="在 DSH 中打开此对话"
+            disabled={!!busy || !capabilities.agent}
+            onClick={() => openConversation()}
+          >
+            <Icon name="arrow" size={16} />
+          </button>
+        </div>
+        {!capabilities.agent && capabilities.assistant !== 'chatgpt' && (
+          <p className="il-model-error" role="status">
+            DSH Agent 服务不可用，请确认在 DSH 内打开 inleaf。
+          </p>
+        )}
+        <div className="il-chat-scroll" aria-label="DSH Agent 对话">
+          {!chatMessages.length && !chatRunning && (
+            <div className="il-chat-empty">
+              {capabilities.assistant === 'chatgpt' ? '在 ChatGPT 中继续对话' : '今天写点什么？'}
+            </div>
+          )}
+          {chatMessages.map((message) => (
+            <article
+              className={`il-chat-message ${message.role}${message.error ? ' error' : ''}`}
+              key={message.id}
+            >
+              <div className="il-chat-text">{message.text}</div>
             </article>
           ))}
-          {busy === 'AI 正在处理' && (
-            <div className="il-thinking" role="status" aria-label="正在思考">
+          {chatRunning && (
+            <div className="il-thinking" role="status" aria-label="Agent 正在处理">
               •••
             </div>
           )}
+          {chatError && (
+            <div className="il-notice error" role="alert">
+              {chatError}
+            </div>
+          )}
+          {pendingProposals.length > 0 && (
+            <section className="il-pending-proposals">
+              <div className="il-pending-head">
+                <span>待审阅修改</span>
+                <span>{pendingProposals.length}</span>
+              </div>
+              {pendingProposals.map((proposal) => (
+                <article className="il-chat-message assistant" key={proposal.id}>
+                  <div className="il-chat-text">{proposal.message}</div>
+                  <details className="il-chat-changes">
+                    <summary>
+                      查看待确认修改 · {proposal.files.map((file) => file.path).join('、')}
+                    </summary>
+                    {renderProposalChanges([proposal])}
+                  </details>
+                </article>
+              ))}
+            </section>
+          )}
           <div ref={chatEnd} />
         </div>
-      </div>
-    );
-  }
-  function renderComposer() {
-    return (
-      <div className="il-composer-dock">
-        {scope === 'files' && (
-          <div className="il-context-files">
-            {tree
-              .filter((file) => file.kind === 'text')
-              .map((file) => (
-                <label key={file.path}>
-                  <input
-                    type="checkbox"
-                    checked={contextFiles.includes(file.path)}
-                    onChange={(event) =>
-                      setContextFiles((prior) =>
-                        event.target.checked
-                          ? [...prior, file.path]
-                          : prior.filter((path) => path !== file.path),
-                      )
-                    }
-                  />
-                  {file.path}
-                </label>
-              ))}
-          </div>
-        )}
-        <div className="il-compose">
-          <textarea
-            aria-label="询问助手"
-            disabled={!!busy}
-            placeholder="询问任何问题，或描述修改…"
-            value={instruction}
-            onChange={(event) => setInstruction(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                event.stopPropagation();
-                safe(propose)();
-              }
+        {capabilities.assistant !== 'chatgpt' && (
+          <form
+            className="il-sidebar-composer"
+            onSubmit={(event) => {
+              event.preventDefault();
+              sendChat();
             }}
-          />
-          <div className="il-compose-footer">
-            <details className="il-composer-context">
-              <summary aria-label="上下文和处理方式">
-                <Icon name="plus" size={21} />
-              </summary>
-              <div className="il-chat-options">
-                <select
-                  aria-label="上下文范围"
-                  value={scope}
-                  onChange={(event) => setScope(event.target.value)}
-                >
-                  <option value="selection">选区</option>
-                  <option value="file">当前文件</option>
-                  <option value="files">指定文件</option>
-                  <option value="project">项目</option>
-                </select>
-                <select
-                  aria-label="处理方式"
-                  value={aiMode}
-                  onChange={(event) => setAiMode(event.target.value)}
-                >
-                  <option value="edit">询问 / 修改</option>
-                  <option value="explain">仅解释</option>
-                  <option value="debug">Debug</option>
-                </select>
-              </div>{' '}
-            </details>
-            <div className="il-model-controls">
-              <select
-                aria-label="聊天模型"
-                disabled={!!busy}
-                value={
-                  selectedModel ? JSON.stringify([selectedModel.provider, selectedModel.model]) : ''
+          >
+            <textarea
+              aria-label="询问 DSH Agent"
+              value={chatInput}
+              disabled={!capabilities.agent}
+              placeholder="询问或修改论文…"
+              onChange={(event) => setChatInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  sendChat();
                 }
-                onChange={(event) => {
-                  setModelError('');
-                  setModelInfo(null);
-                  const value = event.target.value;
-                  if (!value) setSelectedModel(null);
-                  else {
-                    const [provider, model] = JSON.parse(value);
-                    setSelectedModel({ provider, model });
-                  }
-                }}
-              >
-                <option value="">{capabilities.model?.split('/').at(-1) || 'DSH 当前模型'}</option>
-                {modelCatalog.map((provider) => (
-                  <optgroup key={provider.id} label={provider.name}>
-                    {provider.models.map((model) => (
-                      <option key={model.id} value={JSON.stringify([provider.id, model.id])}>
-                        {model.name}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
-              {modelInfo?.reasoning?.efforts?.length > 0 && (
-                <select
-                  aria-label="推理等级"
-                  disabled={!!busy}
-                  value={selectedModel?.reasoningEffort || ''}
-                  onChange={(event) =>
-                    setSelectedModel((prior) => ({
-                      provider: prior?.provider || modelInfo.provider,
-                      model: prior?.model || modelInfo.id,
-                      ...(event.target.value ? { reasoningEffort: event.target.value } : {}),
-                    }))
-                  }
+              }}
+            />
+            <div className="il-sidebar-composer-footer">
+              <span className="il-chat-model-label" title="模型在 DSH 对话中设置">
+                {capabilities.model?.split('/').at(-1) || 'DSH Agent'}
+              </span>
+              {chatRunning ? (
+                <button type="button" className="il-btn" onClick={cancelChat}>
+                  停止
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  className="il-btn primary"
+                  disabled={!chatInput.trim() || !capabilities.agent}
                 >
-                  <option value="">默认推理</option>
-                  {modelInfo.reasoning.efforts.map((effort) => (
-                    <option key={effort.id} value={effort.id}>
-                      {effort.name}
-                    </option>
-                  ))}
-                </select>
+                  发送
+                </button>
               )}
-              <button
-                className="il-icon"
-                title={modelError || '刷新模型列表'}
-                aria-label="刷新模型列表"
-                disabled={!!busy}
-                onClick={loadModels}
-              >
-                <Icon name="refresh" size={14} />
-              </button>
             </div>
-            {busy === 'AI 正在处理' ? (
-              <Button onClick={safe(() => request('cancelAI', { id: project.id }))}>停止</Button>
-            ) : (
-              <Button
-                primary
-                icon="arrow"
-                aria-label="发送消息"
-                onClick={safe(propose)}
-                disabled={!!busy || !instruction.trim() || !capabilities.llm}
-              ></Button>
-            )}
-          </div>
-        </div>
-        {modelError && (
-          <span className="il-model-error" role="status">
-            {modelError}
-          </span>
+          </form>
         )}
       </div>
     );
@@ -1464,18 +1409,15 @@ export default function App({ ctx = {} }) {
               <div className="il-actions">
                 <Button
                   icon="spark"
-                  disabled={!!busy || !capabilities.llm}
+                  disabled={!!busy || !capabilities.agent}
                   onClick={safe(() =>
                     propose({
                       instruction:
                         '根据当前编译日志定位错误，提出最小 LaTeX 修复。保留论文正文含义与引用。',
-                      mode: 'debug',
-                      scope: 'project',
-                      preview: true,
                     }),
                   )}
                 >
-                  AI 修复
+                  在 DSH 中修复
                 </Button>
                 <Button icon="play" disabled={!!busy} onClick={safe(compile)}>
                   重新编译
@@ -1483,12 +1425,6 @@ export default function App({ ctx = {} }) {
               </div>
             </div>
             {renderBuildLog()}
-            {repairReply && (
-              <div className="il-preview-repair">
-                <div className="il-chat-text">{repairReply.message}</div>
-                {renderProposalChanges(proposals.filter((item) => item.id === repairReply.id))}
-              </div>
-            )}
           </>
         ) : build?.pdfUrl ? (
           <>
@@ -2358,9 +2294,14 @@ export default function App({ ctx = {} }) {
                 aria-selected={sidebarTab === 'chats'}
                 onClick={() => setSidebarTab('chats')}
               >
-                聊天
+                对话
               </button>
-              <button className="il-icon" title="新对话" onClick={newChat} disabled={!!busy}>
+              <button
+                className="il-icon"
+                title="新建 DSH 对话"
+                onClick={() => newChat()}
+                disabled={!!busy || chatRunning || !capabilities.agent}
+              >
                 <Icon name="plus" />
               </button>
             </div>
@@ -2514,29 +2455,7 @@ export default function App({ ctx = {} }) {
                 </div>
               </>
             ) : (
-              <>
-                <div className="il-chat-navigation">
-                  <button className="il-new-chat" disabled={!!busy} onClick={newChat}>
-                    <Icon name="plus" />
-                    新对话
-                  </button>
-                  {chats.length > 1 && (
-                    <select
-                      aria-label="选择对话"
-                      disabled={!!busy}
-                      value={chatId}
-                      onChange={(event) => setChatId(event.target.value)}
-                    >
-                      {chats.map((chat) => (
-                        <option key={chat.id} value={chat.id}>
-                          {chat.title}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
-                {renderAI()}
-              </>
+              renderAI()
             )}
           </aside>
           <section className="il-writing">
@@ -2640,7 +2559,7 @@ export default function App({ ctx = {} }) {
                           setMode('tools');
                         }}
                       >
-                        评论
+                        笔记
                       </button>
                       <button className="il-icon" title="定位 PDF" onClick={safe(syncPdf)}>
                         <Icon name="arrow" size={13} />
@@ -2671,10 +2590,6 @@ export default function App({ ctx = {} }) {
                     disabled={!!busy}
                     onChange={(text) => updateDoc(active, { text, dirty: true })}
                     onSelection={setSelection}
-                    onGoToLine={() => {
-                      const value = window.prompt('跳转到行', String(selection?.startLine || 1));
-                      if (value && /^\d+$/.test(value)) editorRef.current?.jump(Number(value));
-                    }}
                     onCompile={safe(compile)}
                     symbols={symbols}
                     editorRef={editorRef}
@@ -2694,7 +2609,6 @@ export default function App({ ctx = {} }) {
                     </Button>
                   </div>
                 )}
-                {renderComposer()}
               </section>
               <div
                 className="il-resizer"
@@ -2714,7 +2628,7 @@ export default function App({ ctx = {} }) {
                     {[
                       ['info', '项目信息'],
                       ['versions', '版本'],
-                      ['comments', '评论'],
+                      ['comments', '笔记'],
                       ['citations', '文献'],
                     ].map(([value, title]) => (
                       <button

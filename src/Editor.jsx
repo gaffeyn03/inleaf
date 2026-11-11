@@ -29,7 +29,7 @@ import {
   HighlightStyle,
   StreamLanguage,
 } from '@codemirror/language';
-import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
+import { searchKeymap, highlightSelectionMatches, gotoLine } from '@codemirror/search';
 import {
   autocompletion,
   completionKeymap,
@@ -176,10 +176,7 @@ export default function Editor({
           },
           {
             key: 'Mod-Shift-l',
-            run: () => {
-              latest.current.onGoToLine();
-              return true;
-            },
+            run: gotoLine,
           },
           { key: 'Mod-/', run: toggleLineComment },
           { key: 'Mod-d', run: deleteLine },

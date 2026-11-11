@@ -1,0 +1,5 @@
+{
+  "name": "inleaf-local",
+  "interface": {"displayName": "inleaf"},
+  "plugins": [{"name":"inleaf","source":{"source":"local","path":"./chatgpt"},"policy":{"installation":"AVAILABLE","authentication":"ON_INSTALL"},"category":"Productivity"}]
+}

@@ -17,3 +17,5 @@ work/
 *.fls
 *.bbl
 *.blg
+
+chatgpt/mcp.json

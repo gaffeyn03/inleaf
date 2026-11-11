@@ -29,6 +29,7 @@ import { applyTransaction, currentBytes, hash, recoverTransactions } from '../li
 import { collectContext, materializeEdits, proposeWithModel, ProposalStore } from '../lib/ai.js';
 import { compileProject, detectToolchain } from '../lib/compile.js';
 import { parseBib } from '../lib/writing.js';
+import { createAgentChat } from '../lib/agent-chat.js';
 
 const temporary = await mkdtemp(join(tmpdir(), 'inleaf-test-'));
 process.env.DSH_HOME = join(temporary, 'state');
@@ -368,7 +369,7 @@ test('explorer preserves copies and sends folder deletions to the system trash a
   assert.deepEqual(await readFile(join(recycled.at(-1), 'plot.png')), bytes);
   assert.equal((await action('file', { id, path: 'figures 副本/main.tex' })).text, 'source');
 });
-test('comments persist anchors and replies and reject stale concurrent updates', async () => {
+test('notes persist anchors, support deletion, and reject stale updates', async () => {
   const first = await action('commentUpdate', {
     id,
     revision: 0,
@@ -377,31 +378,41 @@ test('comments persist anchors and replies and reject stale concurrent updates',
     anchor: { path: 'main.tex', line: 2, quote: 'next' },
   });
   assert.equal(first.threads[0].anchor.line, 2);
+  assert.equal(first.threads[0].text, '核对公式');
+  assert.equal(first.threads[0].messages, undefined);
   const stale = await api('commentUpdate', { id, revision: 0, operation: 'add', text: '旧版本' });
   assert.equal(stale.ok, false);
-  const replied = await action('commentUpdate', {
+  const second = await action('commentUpdate', {
     id,
     revision: 1,
-    operation: 'reply',
-    threadId: first.threads[0].id,
-    text: '已核对',
+    operation: 'add',
+    text: '第二条',
   });
-  assert.equal(replied.threads[0].messages.length, 2);
-  await action('commentUpdate', {
+  assert.equal(second.threads.length, 2);
+  const edited = await action('commentUpdate', {
     id,
     revision: 2,
-    operation: 'resolve',
-    threadId: first.threads[0].id,
-    resolved: true,
+    operation: 'edit',
+    threadId: second.threads[1].id,
+    text: '第二条（改）',
   });
+  assert.equal(edited.threads[1].text, '第二条（改）');
+  const removed = await action('commentUpdate', {
+    id,
+    revision: 3,
+    operation: 'delete',
+    threadId: first.threads[0].id,
+  });
+  assert.equal(removed.threads.length, 1);
+  assert.equal(removed.threads[0].text, '第二条（改）');
   const restored = await action('comments', { id });
-  assert.equal(restored.threads[0].resolved, true);
-  assert.equal(restored.threads[0].messages[1].text, '已核对');
+  assert.equal(restored.threads.length, 1);
+  assert.equal(restored.threads[0].text, '第二条（改）');
   assert.equal(
     (
       await api('commentUpdate', {
         id,
-        revision: 3,
+        revision: 4,
         operation: 'add',
         text: 'unsafe',
         anchor: { path: '../outside.tex' },
@@ -585,6 +596,88 @@ test('actual local compiler produces PDF and diagnostics', async (t) => {
   });
   assert.equal(failed.ok, false);
   assert.ok(failed.errors.length > 0);
+});
+test('DSH conversation sessions create, resume and inject project context', async () => {
+  const created = [];
+  const resumed = [];
+  const injected = [];
+  const prompts = [];
+  const agents = {
+    async create(options) {
+      created.push(options);
+      return {
+        agent: {
+          id: options.sessionId,
+          inject: (event) => injected.push(event),
+          followup: (event) => prompts.push(event),
+        },
+        dispose: async () => {},
+      };
+    },
+    async resume(options) {
+      resumed.push(options);
+      return {
+        agent: {
+          id: options.resumeSessionId,
+          inject: (event) => injected.push(event),
+          followup: (event) => prompts.push(event),
+        },
+        dispose: async () => {},
+      };
+    },
+  };
+  let saved;
+  const history = {
+    deriveMessages: () => [
+      { role: 'user', content: [{ type: 'text', text: '你好' }] },
+      { role: 'assistant', content: [{ type: 'text', text: '你好，我来看看论文。' }] },
+    ],
+  };
+  const callbacks = {
+    getAgents: () => agents,
+    getSession: () => ({ get: () => history }),
+    readSessionId: async () => saved,
+    writeSessionId: async (_project, id) => {
+      saved = id;
+    },
+  };
+  const project = { id: 'chat-project', name: 'Paper', path: '/tmp/paper', mainFile: 'main.tex' };
+  const chat = createAgentChat(callbacks);
+  const first = await chat.ensure(project, {
+    path: 'main.tex',
+    instruction: '润色',
+    selection: { text: 'hello' },
+  });
+  assert.equal(created.length, 1);
+  assert.equal(first.sessionId, created[0].sessionId);
+  assert.equal(saved, first.sessionId);
+  assert.equal(injected.length, 1);
+  assert.match(injected[0].content[0].text, /Paper/);
+  assert.equal(prompts.length, 1);
+  const sent = await chat.send(project, {
+    path: 'main.tex',
+    instruction: '继续',
+    selection: { text: 'hello' },
+  });
+  assert.equal(prompts.length, 2);
+  assert.equal(sent.messages.length, 2);
+  const again = await chat.ensure(project, {
+    path: 'main.tex',
+    selection: { text: 'hello' },
+  });
+  assert.equal(again.sessionId, first.sessionId);
+  assert.equal(created.length, 1);
+  assert.equal(injected.length, 1);
+  await chat.dispose();
+  const reopened = createAgentChat(callbacks);
+  assert.equal((await reopened.ensure(project, { path: 'main.tex' })).sessionId, first.sessionId);
+  assert.equal(resumed.length, 1);
+  await reopened.dispose();
+  const fresh = createAgentChat(callbacks);
+  const next = await fresh.ensure(project, { path: 'main.tex', fresh: true });
+  assert.notEqual(next.sessionId, first.sessionId);
+  assert.equal(created.length, 2);
+  await fresh.dispose();
 });
 test.after(async () => {
   for (const cleanup of cleanups.reverse()) cleanup();

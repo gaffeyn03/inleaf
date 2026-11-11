@@ -10,7 +10,7 @@
 
 [安装](#安装) · [使用说明](docs/workbench.md) · [English](#english) · [MIT](LICENSE)
 
-inleaf 是 DeepSeek Harness（DSH）中的本地 LaTeX 写作工作台，借鉴 Overleaf 的论文编辑流程与 Prism 的简洁布局，把编辑、编译、PDF 预览和 AI 助手放在同一个窗口。打开普通文件夹就能开始写作，源文件保存在自己电脑上；日常编辑和本地编译无需登录云端服务。
+inleaf 是 DeepSeek Harness（DSH）中的本地 LaTeX 写作工作台，借鉴 Overleaf 的论文编辑流程与 Prism 的简洁布局，把编辑、编译、PDF 预览与 DSH Agent 对话连接在同一个工作流中。打开普通文件夹就能开始写作，源文件保存在自己电脑上；日常编辑和本地编译无需登录云端服务。
 
 一个人写作时，专注本地；需要多人协作时，把项目交给 Overleaf，完成后再把修改带回来。
 
@@ -19,10 +19,10 @@ inleaf 是 DeepSeek Harness（DSH）中的本地 LaTeX 写作工作台，借鉴 
 ## 写作所需，放在一起
 
 - **编辑与预览**：多文件标签、LaTeX 语法高亮与补全、搜索替换、章节大纲和自动保存。支持文件与文件夹的新建、重命名、复制、剪切和粘贴；删除调用系统废纸篓或回收站。源码与 PDF 并排显示，支持双向定位；开启实时编译，停止输入后自动更新预览。
-- **AI 助手**：直接使用 DSH 配置的模型，在选区、当前文件或项目上下文中解释公式、润色文字、改写段落和排查编译错误。修改先显示 Diff，可选择片段应用，写入前创建恢复点。
+- **AI 对话**：左侧内嵌 DSH Agent 对话，和 DSH 对话面板共享同一会话；也可在 DSH 面板打开。Agent 通过 inleaf 工具读取和编译论文，修改以 Diff 回到工作台审阅，应用前创建恢复点。
 - **编译与公式**：支持本机 LaTeX 工具链。编译出错时，在预览区域查看日志、定位错误并请 AI 协助修复；公式面板可对照 LaTeX 源码与渲染效果。
-- **版本与评论**：为阶段性进展保存命名快照，对文件或选区添加评论、回复和标记解决。恢复版本前先检查差异。
-- **简洁界面**：左侧文件与聊天，中间编辑，右侧默认显示 PDF。需要时再打开 Tools；提供六套配色，深色主题自动切换白色图标。
+- **版本与笔记**：为阶段性进展保存命名快照，对文件或选区添加自己的阅读笔记，支持直接编辑内容或删除。恢复版本前先检查差异。
+- **简洁界面**：左侧文件与 DSH Agent 对话，中间编辑，右侧默认显示 PDF。需要时再打开 Tools；提供六套配色，深色主题自动切换白色图标。
 
 ## 逐条核验文献，识别疑似幻觉引用
 
@@ -43,7 +43,7 @@ AI 生成的参考文献可能看似完整，却存在虚构 DOI、题名拼接�
 3. **带回来**：从 Overleaf 下载 source ZIP，在 inleaf 中导入。工作台比较发布基准、当前本地版本和导入版本，展示新增、修改、删除与冲突。
 4. **接着写**：选择应用的文件、解决冲突，确认后备份并更新本地项目。导入时也可选择同步项目名称，然后重新编译继续写作。
 
-这是可预览、可确认的 **ZIP 往返同步**，不是后台实时同步。同步内容是项目源文件；inleaf 的本地评论与 Overleaf 评论不会互相同步。
+这是可预览、可确认的 **ZIP 往返同步**，不是后台实时同步。同步内容是项目源文件；inleaf 的本地笔记与 Overleaf 评论不会互相同步。
 
 ## 安装
 
@@ -87,7 +87,13 @@ npm run setup -- --standalone           # 配置独立模式，不注册 DSH
 npm start                              # http://127.0.0.1:3210
 ```
 
-独立模式支持本地写作、编译和 ZIP 工作流；AI 模型与内置搜索由 DSH 提供。完整功能、快捷键和数据保存位置见 [使用说明](docs/workbench.md)。
+独立模式支持本地写作、编译和 ZIP 工作流；DSH Agent 对话、AI 模型与内置搜索在 DSH 内使用。完整功能、快捷键和数据保存位置见 [使用说明](docs/workbench.md)。
+
+## ChatGPT 本地版
+
+另提供 [ChatGPT 插件](chatgpt/README.md)：使用 ChatGPT 原生对话，通过本地 MCP 读取论文、编译、提出 Diff，复用本地工作台完成审阅和写作。配置命令为 `npm run chatgpt:configure -- /absolute/paper-folder`。需要支持本地 MCP 的桌面客户端；尚未提交公开商店，也未声称已完成 ChatGPT 账号内安装。
+
+[写作演练记录](docs/qa-writing-rehearsal.md) 覆盖分文件论文、公式、BibTeX、真实编译、Diff 确认与 ZIP 往返。
 
 ## 开发
 
@@ -102,11 +108,11 @@ Node.js 22+。Host 入口是 `index.js`，React 界面在 `src/`，编译、合�
 
 ## English
 
-inleaf brings an Overleaf- and Prism-inspired writing experience to a local LaTeX workbench inside DeepSeek Harness. Keep ordinary source files on your computer, edit alongside a live PDF preview, and use DSH's models for writing assistance with reviewable diffs. It includes formula previews, local versions and comments, and six themes.
+inleaf brings an Overleaf- and Prism-inspired writing experience to a local LaTeX workbench inside DeepSeek Harness. Keep ordinary source files on your computer, edit alongside a live PDF preview, and use DSH's models for writing assistance with reviewable diffs. It includes formula previews, local versions and personal notes, six themes, and DSH's built-in Agent conversation for writing assistance.
 
 Check bibliography entries individually against Crossref and DSH search results, with source links and metadata comparisons to help identify potentially fabricated or incorrect references. Missing search results are not proof of fabrication.
 
-When collaboration is needed, export the project to Overleaf and save a baseline. Download the edited source ZIP afterward, preview a three-way comparison, resolve conflicts, and bring the changes back into your local project. This is an explicit ZIP round trip, not live background synchronization; comments are local to each workspace.
+When collaboration is needed, export the project to Overleaf and save a baseline. Download the edited source ZIP afterward, preview a three-way comparison, resolve conflicts, and bring the changes back into your local project. This is an explicit ZIP round trip, not live background synchronization; notes are local to each workspace.
 
 Download the prebuilt `.tgz` from [Releases](https://github.com/gaffeyn03/inleaf/releases/latest), extract it, then run `sh install.sh` on macOS/Linux or `./install.ps1` on Windows x64. The installer reuses an existing complete TeX installation or downloads an official TinyTeX release, verifies its SHA-256, installs common English/Chinese/math/bibliography packages in a user-owned directory, and registers the DSH plugin. It needs network access during setup. A downloaded file cannot configure your computer until you run its installer.
 
