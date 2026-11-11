@@ -1,0 +1,10 @@
+{
+  "tag_name": "v2026.11",
+  "assets": [
+    {"name":"TinyTeX-1-darwin-v2026.11.tar.xz","digest":"sha256:9416a257c4caea2f82351fa2f89252b8bd75dceeb0ce6e442d25530b1922a02d","browser_download_url":"https://github.com/rstudio/tinytex-releases/releases/download/v2026.11/TinyTeX-1-darwin-v2026.11.tar.xz"},
+    {"name":"TinyTeX-1-linux-arm64-v2026.11.tar.xz","digest":"sha256:b351c365e4085a179c8d76fddadff612d4e4fd16a946953fb8b9d331f4f7344a","browser_download_url":"https://github.com/rstudio/tinytex-releases/releases/download/v2026.11/TinyTeX-1-linux-arm64-v2026.11.tar.xz"},
+    {"name":"TinyTeX-1-linux-x86_64-v2026.11.tar.xz","digest":"sha256:5b75befa848deae702ae6fa12ff0eef3f110d7e4e2a979ae99f101eba3c9c70d","browser_download_url":"https://github.com/rstudio/tinytex-releases/releases/download/v2026.11/TinyTeX-1-linux-x86_64-v2026.11.tar.xz"},
+    {"name":"TinyTeX-1-linuxmusl-x86_64-v2026.11.tar.xz","digest":"sha256:4481aa5aeccebe37dc4270d12703ccfd75ac01e7490547be082b1c592092f9c2","browser_download_url":"https://github.com/rstudio/tinytex-releases/releases/download/v2026.11/TinyTeX-1-linuxmusl-x86_64-v2026.11.tar.xz"},
+    {"name":"TinyTeX-1-windows-v2026.11.exe","digest":"sha256:375e8adec0177cd9ec6a1f8c76efe0c22b1a0c260e76a00386bcea52d88e5354","browser_download_url":"https://github.com/rstudio/tinytex-releases/releases/download/v2026.11/TinyTeX-1-windows-v2026.11.exe"}
+  ]
+}

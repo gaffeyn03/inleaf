@@ -1,0 +1,499 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readFile, writeFile, symlink, rm, realpath } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { Readable } from 'node:stream';
+import { apply } from '../index.js';
+import { diffLines, applyHunks } from '../lib/diff.js';
+import { createZip, readZip, publishExclusions } from '../lib/zip.js';
+import { mergeText } from '../lib/merge.js';
+import {
+  safeTarget,
+  sha256,
+  snapshotPublished,
+  loadPublishedBaseline,
+  assertEditablePath,
+} from '../lib/project.js';
+import { applyTransaction, currentBytes, hash, recoverTransactions } from '../lib/transaction.js';
+import { collectContext, materializeEdits, proposeWithModel, ProposalStore } from '../lib/ai.js';
+import { compileProject, detectToolchain } from '../lib/compile.js';
+import { parseBib } from '../lib/writing.js';
+
+const temporary = await mkdtemp(join(tmpdir(), 'inleaf-test-'));
+process.env.DSH_HOME = join(temporary, 'state');
+const root = join(temporary, 'paper');
+await mkdir(root);
+const routes = new Map();
+const cleanups = [];
+let tool;
+let generatedModel;
+const context = {
+  llm: {
+    listProviders: () => [{ id: 'test', name: 'Test provider' }],
+    listModels: async () => [{ provider: 'test', id: 'paper', name: 'Paper model' }],
+    resolveModelInfo: async (provider, model) => {
+      if (provider !== 'test' || model !== 'paper') throw new Error('Unknown model');
+      return {
+        provider,
+        id: model,
+        name: 'Paper model',
+        reasoning: { efforts: [{ id: 'high', name: 'High' }] },
+      };
+    },
+    async *stream(options) {
+      generatedModel = options;
+      yield { type: 'text-delta', text: JSON.stringify({ message: '模型选择已生效', edits: [] }) };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    },
+  },
+  connection: { requestRejection: () => undefined },
+  webServer: {
+    register(route) {
+      routes.set(route.path, route);
+      return () => {};
+    },
+  },
+  tools: {
+    register(value) {
+      tool = value;
+      return () => {};
+    },
+  },
+  inject(names, callback) {
+    if (names.every((name) => this[name])) callback(this);
+  },
+  effect(callback) {
+    const cleanup = callback();
+    if (typeof cleanup === 'function') cleanups.push(cleanup);
+  },
+};
+const services = new Set([
+  'connection',
+  'webServer',
+  'tools',
+  'llm',
+  'agents',
+  'agentDefaultModel',
+]);
+function scoped(allowed = new Set()) {
+  return new Proxy(context, {
+    get(target, key) {
+      if (key === 'inject')
+        return (names, callback) => {
+          if (names.every((name) => target[name]))
+            callback(scoped(new Set([...allowed, ...names])));
+        };
+      if (services.has(key) && !allowed.has(key))
+        throw new Error(`cannot get property ${key} without inject`);
+      return target[key];
+    },
+  });
+}
+apply(scoped());
+async function api(action, params = {}, origin) {
+  const request = Readable.from([Buffer.from(JSON.stringify({ action, params }))]);
+  request.headers = { host: 'localhost', ...(origin ? { origin } : {}) };
+  request.method = 'POST';
+  let status, body;
+  const response = {
+    writeHead(value) {
+      status = value;
+    },
+    end(value) {
+      body = JSON.parse(value.toString());
+    },
+  };
+  await routes.get('/plugins/dsh-inleaf/api').handler(request, response);
+  return { status, ...body };
+}
+async function action(name, params) {
+  const response = await api(name, params);
+  assert.equal(response.ok, true, response.error?.message);
+  return response.data;
+}
+let id;
+
+test('diff round trips, independent hunks, CRLF and unicode', () => {
+  const base = 'alpha\n' + 'same\n'.repeat(10) + 'omega\n';
+  const target = 'ALPHA\n' + 'same\n'.repeat(10) + 'OMEGA\n';
+  const model = diffLines(base, target);
+  assert.equal(model.hunks.length, 2);
+  assert.equal(applyHunks(base, target, [0]), 'ALPHA\n' + 'same\n'.repeat(10) + 'omega\n');
+  for (const [before, after] of [
+    ['', '中\n文'],
+    ['a\r\nb\r\n', 'c\r\nb\r\n'],
+    [base, target],
+    ['abc', ''],
+    ['', ''],
+  ]) {
+    assert.equal(
+      applyHunks(
+        before,
+        after,
+        diffLines(before, after).hunks.map((hunk) => hunk.index),
+      ),
+      after,
+    );
+  }
+});
+test('ZIP roundtrip, traversal, duplicate case and checksum checks', () => {
+  const entries = [
+    { path: '中文/main.tex', data: Buffer.from('a'.repeat(1000)) },
+    { path: 'figure.pdf', data: Buffer.from([0, 1, 2, 3]) },
+  ];
+  assert.deepEqual(readZip(createZip(entries)), entries);
+  assert.throws(() => createZip([{ path: '../../outside', data: Buffer.from('x') }]));
+  assert.throws(() =>
+    readZip(
+      createZip([
+        { path: 'A.tex', data: '' },
+        { path: 'a.tex', data: '' },
+      ]),
+    ),
+  );
+  const corrupted = createZip([{ path: 'main.tex', data: 'abc' }]);
+  corrupted[38] ^= 1;
+  assert.throws(() => readZip(corrupted));
+  assert.equal(publishExclusions('.env.local'), 'sensitive');
+  assert.equal(publishExclusions('private.key'), 'sensitive');
+  assert.equal(publishExclusions('build/source.tex'), 'vcs-or-cache');
+});
+test('BibTeX metadata preserves nested title braces and numeric years', () => {
+  assert.deepEqual(parseBib('@article{x, title={A {LaTeX} paper}, year=2026}')[0], {
+    type: 'article',
+    key: 'x',
+    title: 'A LaTeX paper',
+    year: '2026',
+  });
+});
+test('three-way merge combines disjoint edits and detects overlaps', () => {
+  assert.equal(mergeText('a\nb\nc\nd\ne', 'A\nb\nc\nd\ne', 'a\nb\nc\nd\nE'), 'A\nb\nc\nd\nE');
+  assert.equal(mergeText('a\nb', 'A\nb', 'B\nb'), null);
+  assert.equal(mergeText('a', 'A', 'A'), 'A');
+});
+test('safe paths reject symlinks before directory creation', async () => {
+  const outside = join(temporary, 'outside');
+  await mkdir(outside);
+  await symlink(outside, join(root, 'escape'));
+  await assert.rejects(() => safeTarget(root, 'escape/new/path.tex'));
+  for (const path of ['../x', '.inleaf/project.json', '.git/config', '.env', 'secret.key'])
+    assert.throws(() => assertEditablePath(path));
+});
+test('transactions reject stale files, preserve complete backup and recover interrupted writes', async () => {
+  await writeFile(join(root, 'main.tex'), 'base');
+  await writeFile(join(root, 'hidden.bin'), Buffer.from([0, 5, 6]));
+  const result = await applyTransaction(
+    root,
+    'main.tex',
+    [{ path: 'main.tex', expectedHash: sha256(Buffer.from('base')), bytes: Buffer.from('next') }],
+    'test',
+  );
+  assert.equal(await readFile(join(root, result.backup.path, 'files/main.tex'), 'utf8'), 'base');
+  assert.deepEqual(
+    await readFile(join(root, result.backup.path, 'files/hidden.bin')),
+    Buffer.from([0, 5, 6]),
+  );
+  await assert.rejects(() =>
+    applyTransaction(
+      root,
+      'main.tex',
+      [{ path: 'main.tex', expectedHash: sha256(Buffer.from('base')), bytes: Buffer.from('bad') }],
+      'stale',
+    ),
+  );
+  assert.equal(await readFile(join(root, 'main.tex'), 'utf8'), 'next');
+  const journal = join(root, '.inleaf/transactions/interrupted');
+  await mkdir(journal, { recursive: true });
+  await writeFile(join(journal, '0.before'), 'next');
+  await writeFile(join(root, 'main.tex'), 'partial');
+  await writeFile(
+    join(journal, 'journal.json'),
+    JSON.stringify({
+      status: 'pending',
+      backup: result.backup,
+      items: [
+        {
+          path: 'main.tex',
+          existed: true,
+          copy: '0.before',
+          beforeHash: hash(Buffer.from('next')),
+          afterHash: hash(Buffer.from('partial')),
+        },
+      ],
+    }),
+  );
+  await recoverTransactions(root);
+  assert.equal(await readFile(join(root, 'main.tex'), 'utf8'), 'next');
+});
+test('model context respects file scope and generation-time changes', async () => {
+  await writeFile(join(root, 'other.tex'), 'other');
+  const files = await collectContext(root, {
+    scope: 'file',
+    activePath: 'other.tex',
+    mainFile: 'main.tex',
+    maxChars: 10000,
+  });
+  assert.deepEqual(
+    files.map((file) => file.path),
+    ['other.tex'],
+  );
+  const result = await materializeEdits(root, [{ path: 'new.tex', content: 'new' }]);
+  assert.equal(result.files[0].baseHash, null);
+  const llm = {
+    async *stream() {
+      await writeFile(join(root, 'other.tex'), 'external');
+      yield {
+        type: 'text-delta',
+        text: JSON.stringify({
+          message: 'proposal',
+          edits: [{ path: 'other.tex', content: 'rewritten' }],
+        }),
+      };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    },
+  };
+  const proposal = await proposeWithModel({
+    llm,
+    model: { provider: 'test', model: 'test' },
+    project: { id: 'test', path: root, mainFile: 'main.tex' },
+    scope: 'file',
+    activePath: 'other.tex',
+    instruction: 'edit',
+    maxChars: 10000,
+    store: new ProposalStore(),
+  });
+  assert.equal(proposal.files.length, 0);
+  assert.equal(proposal.rejected.length, 1);
+});
+test('Host routes open projects and reject foreign origins', async () => {
+  id = (await action('open', { path: root })).project.id;
+  assert.equal((await api('bootstrap', {}, 'https://foreign.test')).status, 403);
+  assert.equal((await action('file', { id, path: 'main.tex' })).text, 'next');
+  assert.equal(
+    (await action('save', { id, path: 'main.tex', baseMtime: 1, text: 'unsafe' })).conflict,
+    true,
+  );
+});
+test('comments persist anchors and replies and reject stale concurrent updates', async () => {
+  const first = await action('commentUpdate', {
+    id,
+    revision: 0,
+    operation: 'add',
+    text: '核对公式',
+    anchor: { path: 'main.tex', line: 2, quote: 'next' },
+  });
+  assert.equal(first.threads[0].anchor.line, 2);
+  const stale = await api('commentUpdate', { id, revision: 0, operation: 'add', text: '旧版本' });
+  assert.equal(stale.ok, false);
+  const replied = await action('commentUpdate', {
+    id,
+    revision: 1,
+    operation: 'reply',
+    threadId: first.threads[0].id,
+    text: '已核对',
+  });
+  assert.equal(replied.threads[0].messages.length, 2);
+  await action('commentUpdate', {
+    id,
+    revision: 2,
+    operation: 'resolve',
+    threadId: first.threads[0].id,
+    resolved: true,
+  });
+  const restored = await action('comments', { id });
+  assert.equal(restored.threads[0].resolved, true);
+  assert.equal(restored.threads[0].messages[1].text, '已核对');
+  assert.equal(
+    (
+      await api('commentUpdate', {
+        id,
+        revision: 3,
+        operation: 'add',
+        text: 'unsafe',
+        anchor: { path: '../outside.tex' },
+      })
+    ).ok,
+    false,
+  );
+});
+test('model catalog and explicit reasoning selection reach the generation call', async () => {
+  assert.equal((await action('models')).providers[0].models[0].id, 'paper');
+  const model = { provider: 'test', model: 'paper', reasoningEffort: 'high' };
+  const result = await action('aiPropose', {
+    id,
+    path: 'main.tex',
+    mode: 'explain',
+    instruction: '解释',
+    model,
+  });
+  assert.equal(result.message, '模型选择已生效');
+  assert.equal(generatedModel.model, 'paper');
+  assert.equal(generatedModel.reasoningEffort, 'high');
+  assert.equal(
+    (await api('modelInfo', { model: { ...model, reasoningEffort: 'invalid' } })).ok,
+    false,
+  );
+});
+test('manual versions preserve the saved project files', async () => {
+  const result = await action('createVersion', { id, label: '投稿前' });
+  const version = result.backups.find((item) => item.label === '投稿前');
+  assert.ok(version);
+  assert.equal(
+    await readFile(join(root, '.inleaf/backups', version.id, 'files/main.tex'), 'utf8'),
+    'next',
+  );
+});
+test('publication freezes bytes before later local edits and confirms exact snapshot', async () => {
+  const preview = await action('publishPreview', { id });
+  await action('settings', { id, name: 'Changed after preview' });
+  assert.equal(
+    (await action('publishZip', { id, exportId: preview.exportId })).filename,
+    'paper.zip',
+  );
+  await writeFile(join(root, 'main.tex'), 'changed after export');
+  const handoff = await action('publishOverleaf', { id, exportId: preview.exportId });
+  const page = await (await fetch(handoff.url)).text();
+  assert.ok(page.includes('name="snip_name" value="paper"'));
+  const encoded = page.match(
+    /name="snip_uri" value="data:application\/zip;base64,([A-Za-z0-9+/=]+)"/,
+  )[1];
+  const file = readZip(Buffer.from(encoded, 'base64')).find((item) => item.path === 'main.tex');
+  assert.equal(file.data.toString(), 'next');
+  await action('markPublished', { id, exportId: preview.exportId, confirmed: true });
+  const baseline = await loadPublishedBaseline(root);
+  assert.equal(baseline.files.get('main.tex').text, 'next');
+  await action('settings', { id, name: 'paper' });
+});
+test('project names persist independently of the folder and can be adopted from a source ZIP', async () => {
+  const renamed = await action('settings', { id, name: '论文 A & B' });
+  assert.equal(renamed.project.path, await realpath(root));
+  assert.equal((await action('open', { path: root })).project.name, '论文 A & B');
+  assert.equal((await action('recent')).recent.find((item) => item.id === id).name, '论文 A & B');
+  const archive = createZip([
+    { path: 'main.tex', data: await readFile(join(root, 'main.tex')) },
+    { path: 'other.tex', data: await readFile(join(root, 'other.tex')) },
+  ]);
+  const scan = () =>
+    action('importScan', { id, name: '协作稿 2026.zip', data: archive.toString('base64') });
+  const legacy = await action('importScan', {
+    id,
+    name: '论文 A & B_zip.zip',
+    data: archive.toString('base64'),
+  });
+  assert.equal(legacy.extraZipSuffix, '_zip');
+  assert.equal(
+    (await action('importApply', { id, importId: legacy.importId, choices: [] })).project.name,
+    '论文 A & B',
+  );
+  const intentional = await action('importScan', {
+    id,
+    name: 'dataset_zip.zip',
+    data: archive.toString('base64'),
+  });
+  assert.equal(intentional.extraZipSuffix, null);
+  assert.equal(intentional.nameChange.incoming, 'dataset_zip');
+  const preview = await scan();
+  assert.deepEqual(preview.nameChange, {
+    current: '论文 A & B',
+    incoming: '协作稿 2026',
+    source: 'zip-filename',
+  });
+  assert.equal(
+    (await action('importApply', { id, importId: preview.importId, choices: [] })).project.name,
+    '论文 A & B',
+  );
+  const second = await scan();
+  const applied = await action('importApply', {
+    id,
+    importId: second.importId,
+    choices: [],
+    adoptName: true,
+  });
+  assert.equal(applied.project.name, '协作稿 2026');
+  assert.ok(applied.backup);
+  assert.equal(applied.project.path, await realpath(root));
+  const stale = await action('importScan', {
+    id,
+    name: '另一个名称.zip',
+    data: archive.toString('base64'),
+  });
+  await action('settings', { id, name: '较新的名称' });
+  assert.equal(
+    (await api('importApply', { id, importId: stale.importId, choices: [], adoptName: true })).ok,
+    false,
+  );
+  assert.equal((await api('settings', { id, name: '../invalid' })).ok, false);
+  await action('settings', { id, name: 'paper' });
+});
+test('import detects three-way conflict and refuses changes after preview', async () => {
+  const zip = createZip([
+    { path: 'main.tex', data: 'remote' },
+    { path: 'other.tex', data: 'external' },
+  ]);
+  const report = await action('importScan', { id, data: zip.toString('base64') });
+  assert.equal(report.changes.find((change) => change.path === 'main.tex').status, 'conflict');
+  await writeFile(join(root, 'main.tex'), 'newer local');
+  const failed = await api('importApply', {
+    id,
+    importId: report.importId,
+    choices: [{ path: 'main.tex', action: 'take-remote' }],
+  });
+  assert.equal(failed.ok, false);
+  assert.equal(await readFile(join(root, 'main.tex'), 'utf8'), 'newer local');
+});
+test('selecting a proposal hunk never applies omitted files and retains remaining hunks', async () => {
+  await writeFile(join(root, 'main.tex'), 'a\n' + 'same\n'.repeat(10) + 'z\n');
+  const proposed = await tool.execute({
+    action: 'propose_edit',
+    projectId: id,
+    path: 'main.tex',
+    content: 'A\n' + 'same\n'.repeat(10) + 'Z\n',
+  });
+  const result = await action('applyProposal', {
+    id,
+    proposalId: proposed.data.proposalId,
+    selections: [{ path: 'main.tex', hunks: [0] }],
+  });
+  assert.equal(result.remaining.files[0].hunks.length, 1);
+  assert.equal(await readFile(join(root, 'main.tex'), 'utf8'), 'A\n' + 'same\n'.repeat(10) + 'z\n');
+  assert.equal(tool.parameters.properties.action.enum.includes('applyProposal'), false);
+});
+test('actual local compiler produces PDF and diagnostics', async (t) => {
+  const tools = await detectToolchain(true);
+  if (!tools.pdflatex || !tools.synctex) {
+    t.skip('Local pdflatex/SyncTeX not installed');
+    return;
+  }
+  await writeFile(
+    join(root, 'main.tex'),
+    '\\documentclass{article}\n\\begin{document}\nHello inleaf.\n\\end{document}\n',
+  );
+  const result = await compileProject({
+    root,
+    mainFile: 'main.tex',
+    requestedEngine: 'pdflatex',
+    timeoutMs: 30000,
+  });
+  assert.equal(result.ok, true, result.log.slice(-2000));
+  assert.ok(result.pdf.size > 1000);
+  await action('compile', { id, engine: 'pdflatex' });
+  assert.equal((await action('syncPdf', { id, path: 'main.tex', line: 3 })).page, 1);
+  assert.equal((await action('syncSource', { id, page: 1, x: 100, y: 140 })).path, 'main.tex');
+  await writeFile(
+    join(root, 'main.tex'),
+    '\\documentclass{article}\n\\begin{document}\n\\undefinedInleafCommand\n\\end{document}\n',
+  );
+  const failed = await compileProject({
+    root,
+    mainFile: 'main.tex',
+    requestedEngine: 'pdflatex',
+    timeoutMs: 30000,
+  });
+  assert.equal(failed.ok, false);
+  assert.ok(failed.errors.length > 0);
+});
+test.after(async () => {
+  for (const cleanup of cleanups.reverse()) cleanup();
+  await rm(temporary, { recursive: true, force: true });
+});

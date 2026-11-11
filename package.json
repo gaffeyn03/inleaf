@@ -1,0 +1,89 @@
+{
+  "name": "dsh-inleaf",
+  "version": "0.6.0",
+  "private": true,
+  "description": "本地 LaTeX 工作台，支持编译预览、AI 修改、公式渲染与有来源证据的文献核验。",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib/",
+    "cordis.patch.yml",
+    "locale/",
+    "icon.svg",
+    "README.md",
+    "standalone.js",
+    "web/",
+    "src/",
+    "build.mjs",
+    "test/",
+    "examples/minimal/main.tex",
+    "examples/minimal/references.bib",
+    "THIRD_PARTY_NOTICES.txt",
+    "npm-shrinkwrap.json",
+    "assets/",
+    "scripts/",
+    "install.command",
+    "install.sh",
+    "install.ps1",
+    "LICENSE",
+    "docs/"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "start": "node standalone.js",
+    "build": "node build.mjs",
+    "format": "prettier --write src lib index.js standalone.js test build.mjs --single-quote --print-width 100",
+    "setup": "node scripts/setup.mjs",
+    "setup:tex": "node scripts/setup.mjs --tex-only",
+    "doctor": "node scripts/setup.mjs --check",
+    "release:pack": "node scripts/release.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/commands": "6.11.1",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/legacy-modes": "6.5.5",
+    "@codemirror/search": "6.7.2",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.43.15",
+    "esbuild": "0.25.12",
+    "katex": "0.16.22",
+    "pdfjs-dist": "4.10.38",
+    "prettier": "^3.6.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "@lezer/highlight": "1.2.5"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/gaffeyn03/inleaf.git"
+  },
+  "homepage": "https://github.com/gaffeyn03/inleaf#readme",
+  "bugs": {
+    "url": "https://github.com/gaffeyn03/inleaf/issues"
+  }
+}

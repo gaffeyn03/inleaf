@@ -1,0 +1,7 @@
+- insert:
+    - id: inleaf
+      name: dsh-inleaf
+      config:
+        compileTimeoutMs: 180000
+        maxFileBytes: 2097152
+        aiContextChars: 110000

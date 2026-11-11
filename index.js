@@ -1,0 +1,1622 @@
+import { verifyCitation } from './lib/citations.js';
+import { createOverleafBridge } from './lib/overleaf.js';
+import { projectName, projectZipName, nameFromZip } from './lib/names.js';
+/**
+ * inleaf — Host half.
+ *
+ * Owns the local project registry, safe file operations, the TeX toolchain,
+ * Overleaf ZIP exchange, reviewable AI proposals, and the `inleaf` agent
+ * tool. The browser half is a thin view over the HTTP routes registered here.
+ */
+
+import { createReadStream } from 'node:fs';
+import { mkdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import {
+  projectSymbols,
+  searchProject,
+  listBackups,
+  blankTemplate,
+  chineseTemplate,
+} from './lib/writing.js';
+import { randomUUID } from 'node:crypto';
+import { diffLines, applyHunks, unifiedDiff } from './lib/diff.js';
+import { createZip, readZip } from './lib/zip.js';
+import {
+  ProjectRegistry,
+  backupProject,
+  cleanRelativePath,
+  collectPublishFiles,
+  detectMainFile,
+  loadPublishedBaseline,
+  pathExists,
+  projectIdFor,
+  readProjectBuffer,
+  readProjectFile,
+  readProjectSettings,
+  resolveExistingInside,
+  resolveInside,
+  scanProject,
+  sha256,
+  snapshotPublished,
+  trashProjectFile,
+  writeProjectFile,
+  writeProjectSettings,
+  assertEditablePath,
+  safeTarget,
+} from './lib/project.js';
+import { availableEngines, compileProject, detectToolchain } from './lib/compile.js';
+import { ProposalStore, materializeEdits, proposeWithModel, publicProposal } from './lib/ai.js';
+
+import {
+  applyTransaction,
+  currentBytes,
+  hash,
+  projectMutex,
+  recoverTransactions,
+} from './lib/transaction.js';
+import { mergeText } from './lib/merge.js';
+import { publishExclusions } from './lib/zip.js';
+
+const API_PATH = '/plugins/dsh-inleaf/api';
+const PDF_PATH = '/plugins/dsh-inleaf/pdf';
+const ZIP_PATH = '/plugins/dsh-inleaf/zip';
+const RAW_PATH = '/plugins/dsh-inleaf/raw';
+const runFile = promisify(execFile);
+const ASSET_DIR = fileURLToPath(new URL('./web/', import.meta.url));
+const VERSION = '0.6.0';
+
+const DEFAULT_CONFIG = {
+  compileTimeoutMs: 180_000,
+  maxFileBytes: 2 * 1024 * 1024,
+  aiContextChars: 110_000,
+  aiTimeoutMs: 120_000,
+};
+
+function json(res, status, value) {
+  const body = Buffer.from(JSON.stringify(value), 'utf8');
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': body.length,
+    'cache-control': 'no-store',
+  });
+  res.end(body);
+}
+
+function fail(res, error) {
+  const message = error instanceof Error ? error.message : String(error);
+  json(res, 400, { ok: false, error: { message } });
+}
+
+function sameOrigin(request) {
+  const origin = request.headers.origin;
+  if (origin === undefined) return true;
+  const host = request.headers.host;
+  return origin === `http://${host}` || origin === `https://${host}`;
+}
+
+async function readBody(request, limit) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of request) {
+    total += chunk.length;
+    if (total > limit) throw new Error('Request body is too large');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+function decodeBase64(value) {
+  if (typeof value !== 'string' || value.length === 0) throw new Error('ZIP data is required');
+  const normalized = value.includes(',') ? value.slice(value.indexOf(',') + 1) : value;
+  return Buffer.from(normalized, 'base64');
+}
+
+function projectView(record, settings = {}) {
+  return {
+    id: record.id,
+    name: record.name,
+    path: record.path,
+    mainFile: record.mainFile ?? null,
+    engine: record.engine ?? 'auto',
+    createdAt: record.createdAt ?? null,
+    lastOpenedAt: record.lastOpenedAt ?? null,
+    publishedAt: settings.publishedAt ?? null,
+    baselineId: settings.baselineId ?? null,
+  };
+}
+
+function formatDiagnostics(result) {
+  const lines = [];
+  for (const error of result.errors ?? []) {
+    lines.push(
+      `ERROR ${error.path ?? error.file ?? '?'}${error.line === undefined ? '' : `:${error.line}`} — ${error.message}`,
+    );
+  }
+  for (const warning of (result.warnings ?? []).slice(0, 8)) {
+    lines.push(
+      `WARNING ${warning.path ?? warning.file ?? '?'}${warning.line === undefined ? '' : `:${warning.line}`} — ${warning.message}`,
+    );
+  }
+  if (lines.length === 0)
+    lines.push(
+      result.ok
+        ? 'Compilation succeeded with no diagnostics.'
+        : 'Compilation failed without a parsed diagnostic.',
+    );
+  return lines.join('\n');
+}
+
+export function apply(ctx, rawConfig = {}) {
+  const config = { ...DEFAULT_CONFIG, ...rawConfig };
+  const registry = new ProjectRegistry();
+  const proposals = new ProposalStore();
+  const aiRuns = new Map();
+  const citationRuns = new Map();
+  const imports = new Map();
+  const exports = new Map();
+  ctx.effect(() => () => {
+    for (const entry of exports.values()) entry.bridge?.close();
+  });
+  const locked = projectMutex();
+  const lastCompile = new Map();
+  const compileLocks = new Map();
+  let connection;
+  let llm;
+  let web;
+  ctx.inject(['web'], (child) =>
+    child.effect(() => {
+      web = child.web;
+      return () => {
+        web = undefined;
+      };
+    }),
+  );
+  let agents;
+  let defaultModel;
+  ctx.inject(['llm'], (child) =>
+    child.effect(() => {
+      llm = child.llm;
+      return () => {
+        llm = undefined;
+      };
+    }),
+  );
+  ctx.inject(['agents'], (child) =>
+    child.effect(() => {
+      agents = child.agents;
+      return () => {
+        agents = undefined;
+      };
+    }),
+  );
+  ctx.inject(['agentDefaultModel'], (child) =>
+    child.effect(() => {
+      defaultModel = child.agentDefaultModel;
+      return () => {
+        defaultModel = undefined;
+      };
+    }),
+  );
+
+  ctx.inject(['connection'], (connectionCtx) => {
+    connection = connectionCtx.connection;
+  });
+
+  const admission = (request) => {
+    if (!sameOrigin(request)) return 403;
+    try {
+      if (!connection?.requestRejection) return 401;
+      return connection.requestRejection(request);
+    } catch {
+      return 401;
+    }
+  };
+
+  async function loadProject(id) {
+    const record = await registry.get(id);
+    if (record === undefined) throw new Error('Project not found. Open the folder again.');
+    await safeTarget(record.path, '.inleaf');
+    await recoverTransactions(record.path);
+    if (!(await pathExists(record.path)))
+      throw new Error('The project folder is no longer available');
+    return record;
+  }
+
+  async function loadProjectSettings(record) {
+    return readProjectSettings(record.path);
+  }
+
+  async function openProject(inputPath) {
+    if (typeof inputPath !== 'string' || inputPath.trim().length === 0)
+      throw new Error('Choose a project folder first');
+    const real = await realpath(inputPath.trim());
+    const info = await stat(real);
+    if (!info.isDirectory()) throw new Error('The selected path is not a folder');
+    await safeTarget(real, '.inleaf');
+    await recoverTransactions(real);
+    const settings = await readProjectSettings(real);
+    const scanned = await scanProject(real, settings.mainFile);
+    const mainFile = detectMainFile(scanned.files, settings.mainFile);
+    const id = projectIdFor(real);
+    const record = await registry.upsert({
+      id,
+      path: real,
+      name:
+        typeof settings.name === 'string' && settings.name.length > 0
+          ? settings.name
+          : basename(real),
+      mainFile,
+      engine: settings.engine ?? 'auto',
+      createdAt: settings.createdAt ?? Date.now(),
+      lastOpenedAt: Date.now(),
+    });
+    if (mainFile === undefined) {
+      await writeProjectSettings(real, {
+        ...settings,
+        mainFile: undefined,
+        engine: record.engine ?? 'auto',
+        createdAt: record.createdAt,
+      });
+    }
+    return {
+      project: projectView(record, settings),
+      tree: scanned,
+      settings,
+    };
+  }
+
+  async function projectPayload(record) {
+    const settings = await readProjectSettings(record.path);
+    return {
+      project: projectView(record, settings),
+      tree: await scanProject(record.path, record.mainFile),
+      settings,
+    };
+  }
+
+  async function capabilities(sessionId) {
+    const toolchain = await detectToolchain();
+    const selection =
+      agents?.get?.(sessionId)?.model?.current?.() ?? defaultModel?.currentSelection?.();
+    return {
+      engines: availableEngines(toolchain),
+      latexmk: toolchain.latexmk ?? null,
+      tectonic: toolchain.tectonic ?? null,
+      llm: llm !== undefined,
+      citationSearch: typeof web?.search === 'function',
+      model: selection === undefined ? null : `${selection.provider}/${selection.model}`,
+    };
+  }
+
+  async function selectedModel(params) {
+    if (!params.model)
+      return (
+        agents?.get?.(params.sessionId)?.model?.current?.() ?? defaultModel?.currentSelection?.()
+      );
+    const { provider, model, reasoningEffort } = params.model;
+    if (typeof provider !== 'string' || typeof model !== 'string' || !provider || !model)
+      throw new Error('请选择可用的模型');
+    if (!llm?.resolveModelInfo) throw new Error('DSH 模型服务不可用');
+    const info = await llm.resolveModelInfo(provider, model);
+    if (reasoningEffort && !info.reasoning?.efforts.some((item) => item.id === reasoningEffort))
+      throw new Error('此模型不支持所选推理等级');
+    return { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) };
+  }
+
+  async function compileFor(record, requestedEngine) {
+    if (typeof record.mainFile !== 'string' || record.mainFile.length === 0) {
+      throw new Error('Choose a main .tex file before compiling');
+    }
+    if (compileLocks.has(record.id))
+      throw new Error('A compile is already running for this project');
+    const promise = (async () => {
+      const result = await compileProject({
+        root: record.path,
+        mainFile: record.mainFile,
+        requestedEngine: requestedEngine ?? record.engine,
+        timeoutMs: config.compileTimeoutMs,
+      });
+      lastCompile.set(record.id, result);
+      const settings = await readProjectSettings(record.path);
+      const summary = {
+        at: Date.now(),
+        ok: result.ok,
+        engine: result.engine,
+        durationMs: result.durationMs,
+        pdfFile: result.pdfFile,
+        errors: result.errors,
+        warnings: result.warnings.slice(0, 40),
+      };
+      await writeProjectSettings(record.path, { ...settings, lastCompile: summary });
+      try {
+        await mkdir(join(record.path, '.inleaf'), { recursive: true });
+        await writeFile(join(record.path, '.inleaf', 'last-compile.log'), result.log);
+      } catch {
+        // A log that cannot be persisted is still returned to the UI.
+      }
+      return {
+        ...result,
+        pdfPath: undefined,
+        pdfUrl:
+          result.pdf === undefined
+            ? undefined
+            : `${PDF_PATH}?id=${encodeURIComponent(record.id)}&v=${result.pdf.mtimeMs}`,
+      };
+    })();
+    compileLocks.set(record.id, promise);
+    try {
+      return await promise;
+    } finally {
+      compileLocks.delete(record.id);
+    }
+  }
+
+  async function zipEntriesFor(record) {
+    const { included, excluded } = await collectPublishFiles(record.path, record.mainFile);
+    const entries = [];
+    let total = 0;
+    for (const file of included) {
+      if (file.size > 24 * 1024 * 1024) throw new Error(`文件超过 ZIP 限额 ${file.path}`);
+      total += file.size;
+      if (total > 80 * 1024 * 1024)
+        throw new Error('The project is too large to package (over 80 MB)');
+      entries.push({
+        path: file.path,
+        data: (await readProjectBuffer(record.path, file.path)).buffer,
+      });
+    }
+    return { entries, included, excluded, total };
+  }
+
+  async function scanImport(record, buffer, name, recovery = false) {
+    const suggestedName = recovery ? null : nameFromZip(name);
+    let entries = readZip(buffer);
+    for (const entry of entries) assertEditablePath(entry.path);
+    const top = entries[0]?.path.split('/')[0];
+    if (
+      top &&
+      entries.every((entry) => entry.path.startsWith(top + '/')) &&
+      !entries.some((entry) => entry.path === record.mainFile)
+    ) {
+      entries = entries.map((entry) => ({ ...entry, path: entry.path.slice(top.length + 1) }));
+    }
+    if (entries.length === 0) throw new Error('The ZIP contains no files');
+    const remote = new Map(entries.map((entry) => [entry.path, entry.data]));
+    const baseline = recovery ? undefined : await loadPublishedBaseline(record.path);
+    const scanned = await scanProject(record.path, record.mainFile);
+    const local = new Map();
+    for (const file of scanned.files) {
+      if (file.size > 24 * 1024 * 1024) continue;
+      try {
+        const read = await readProjectBuffer(record.path, file.path);
+        local.set(file.path, read.buffer);
+      } catch {
+        // A file that disappeared during the scan is simply absent from the comparison.
+      }
+    }
+    const paths = new Set([...remote.keys(), ...local.keys(), ...(baseline?.files.keys() ?? [])]);
+    const changes = [];
+    const summary = { added: 0, modified: 0, deleted: 0, conflict: 0, merged: 0 };
+    for (const path of [...paths].sort()) {
+      if (publishExclusions(path, record.mainFile) !== undefined) continue;
+      const localBuffer = local.get(path);
+      const remoteBuffer = remote.get(path);
+      const baseEntry = baseline?.files.get(path);
+      const localHash = localBuffer === undefined ? null : sha256(localBuffer);
+      const remoteHash = remoteBuffer === undefined ? null : sha256(remoteBuffer);
+      if (localHash === remoteHash) continue;
+      const baseHash = baseEntry?.sha256 ?? null;
+      let status;
+      let localChanged = false;
+      let remoteChanged = false;
+      if (baseHash === null) {
+        if (remoteHash === null) continue;
+        if (localHash === null) status = 'added';
+        else status = 'conflict';
+      } else {
+        localChanged = localHash !== baseHash;
+        remoteChanged = remoteHash !== baseHash;
+        if (!localChanged && !remoteChanged) continue;
+        if (!localChanged && remoteChanged) status = remoteHash === null ? 'deleted' : 'modified';
+        else if (localChanged && !remoteChanged) continue;
+        else status = 'conflict';
+      }
+      let merged;
+      if (
+        status === 'conflict' &&
+        baseEntry &&
+        localBuffer &&
+        remoteBuffer &&
+        ![baseEntry.buffer, localBuffer, remoteBuffer].some(
+          (value) => value.includes(0) || value.toString('utf8').includes('\uFFFD'),
+        )
+      ) {
+        merged = mergeText(
+          baseEntry.text,
+          localBuffer.toString('utf8'),
+          remoteBuffer.toString('utf8'),
+        );
+        if (merged !== null) status = 'merged';
+      }
+      if (status === 'merged') summary.merged++;
+      else if (status === 'added') summary.added++;
+      else if (status === 'modified') summary.modified++;
+      else if (status === 'deleted') summary.deleted++;
+      else summary.conflict++;
+      const text = (bufferValue) => {
+        if (bufferValue === undefined) return '';
+        const sample = bufferValue.subarray(0, 8192);
+        if (sample.includes(0) || bufferValue.toString('utf8').includes('\uFFFD')) return undefined;
+        return bufferValue.toString('utf8');
+      };
+      const localText = text(localBuffer);
+      const remoteText = status === 'merged' ? merged : text(remoteBuffer);
+      const binary = localText === undefined || remoteText === undefined;
+      const diff = binary ? undefined : unifiedDiff(localText ?? '', remoteText ?? '');
+      changes.push({
+        path,
+        status,
+        expectedHash: localHash,
+        baseText: baseEntry?.text,
+        localText,
+        remoteText: text(remoteBuffer),
+        mergedText: merged,
+        conflict: status === 'conflict',
+        localChanged,
+        remoteChanged,
+        localSize: localBuffer?.length ?? 0,
+        remoteSize: remoteBuffer?.length ?? 0,
+        binary,
+        diff,
+        additions: binary ? 0 : diffLines(localText ?? '', remoteText ?? '').additions,
+        deletions: binary ? 0 : diffLines(localText ?? '', remoteText ?? '').deletions,
+      });
+    }
+    const importId = randomUUID();
+    imports.set(importId, {
+      projectId: record.id,
+      createdAt: Date.now(),
+      remote,
+      changes,
+      name,
+      suggestedName,
+      originalName: record.name,
+    });
+    for (const [id, entry] of imports) {
+      if (Date.now() - entry.createdAt > 30 * 60 * 1000) imports.delete(id);
+    }
+    return {
+      importId,
+      name,
+      extraZipSuffix:
+        suggestedName === `${record.name}_zip`
+          ? '_zip'
+          : suggestedName === `${record.name}.zip`
+            ? '.zip'
+            : null,
+      nameChange:
+        suggestedName && suggestedName !== record.name
+          ? { current: record.name, incoming: suggestedName, source: 'zip-filename' }
+          : null,
+      summary,
+      hasBaseline: baseline !== undefined,
+      baselineAt: baseline?.createdAt,
+      changes,
+    };
+  }
+
+  async function applyImport(record, params) {
+    const entry = imports.get(params.importId);
+    if (!entry || entry.projectId !== record.id || Date.now() - entry.createdAt > 30 * 60 * 1000)
+      throw new Error('导入已过期，请重新扫描 ZIP');
+    if (!Array.isArray(params.choices)) throw new Error('请选择需要应用的文件');
+    const nextName = params.adoptName === true ? entry.suggestedName : null;
+    if (params.adoptName === true && !nextName) throw new Error('此导入没有可同步的项目名称');
+    if (nextName) {
+      const settings = await readProjectSettings(record.path);
+      if ((settings.name || record.name) !== entry.originalName)
+        throw new Error('预览后项目名称已变化，请重新扫描 ZIP');
+    }
+    const decisions = new Map(params.choices.map((choice) => [choice.path, choice]));
+    const changes = [];
+    for (const change of entry.changes) {
+      const choice = decisions.get(change.path);
+      if (!choice || choice.action === 'keep-local') continue;
+      if (!['take-remote', 'merge', 'manual'].includes(choice.action))
+        throw new Error('Unknown merge action');
+      let bytes = entry.remote.get(change.path) ?? null;
+      if (choice.action === 'merge') {
+        if (change.status !== 'merged')
+          throw new Error('This file needs manual conflict resolution');
+        bytes = Buffer.from(change.mergedText);
+      }
+      if (choice.action === 'manual') {
+        if (change.binary || typeof choice.content !== 'string')
+          throw new Error('Manual merge requires text');
+        bytes = Buffer.from(choice.content);
+      }
+      changes.push({ path: change.path, expectedHash: change.expectedHash, bytes });
+    }
+    const nameOnlyBackup =
+      nextName && !changes.length
+        ? await backupProject(record.path, record.mainFile, 'import-name')
+        : null;
+    const result = await applyTransaction(record.path, record.mainFile, changes, 'import');
+    if (nameOnlyBackup) result.backup = nameOnlyBackup;
+    let nameWarning = null;
+    if (nextName) {
+      try {
+        const settings = await readProjectSettings(record.path);
+        await writeProjectSettings(record.path, { ...settings, name: nextName });
+        record.name = nextName;
+      } catch (error) {
+        nameWarning = `文件导入已完成，项目名称更新失败：${bodyError(error)}`;
+      }
+    }
+    imports.delete(params.importId);
+    const tree = await scanProject(record.path, record.mainFile);
+    record.mainFile = detectMainFile(tree.files, record.mainFile);
+    await registry.upsert(record);
+    return {
+      ...result,
+      nameWarning,
+      deleted: changes.filter((change) => change.bytes === null).map((change) => change.path),
+      tree,
+      project: projectView(record),
+    };
+  }
+
+  async function applyProposalToProject(proposal, selections) {
+    const record = await loadProject(proposal.projectId);
+    if (!Array.isArray(selections) || selections.length === 0)
+      throw new Error('请选择需要应用的修改');
+    const requested = new Map(selections.map((selection) => [selection.path, selection.hunks]));
+    const changes = [];
+    for (const file of proposal.files) {
+      const hunks = requested.get(file.path);
+      if (!Array.isArray(hunks) || hunks.length === 0) continue;
+      const current = await currentBytes(record.path, file.path);
+      if (hash(current) !== file.baseHash)
+        throw new Error(`文件已变化，请重新生成建议 ${file.path}`);
+      const next = applyHunks(current?.toString('utf8') ?? '', file.targetText, hunks);
+      changes.push({ path: file.path, expectedHash: file.baseHash, bytes: Buffer.from(next) });
+    }
+    const result = await applyTransaction(record.path, record.mainFile, changes, 'ai-apply');
+    // Keep unapplied hunks available against the newly accepted base.
+    for (const change of changes) {
+      const file = proposal.files.find((file) => file.path === change.path);
+      file.baseText = change.bytes.toString('utf8');
+      file.baseHash = hash(change.bytes);
+      Object.assign(file, diffLines(file.baseText, file.targetText));
+    }
+    proposal.files = proposal.files.filter((file) => file.hunks.length > 0);
+    if (proposal.files.length === 0) proposals.remove(proposal.id);
+    return {
+      ...result,
+      conflicts: [],
+      remaining: proposal.files.length ? publicProposal(proposal) : null,
+    };
+  }
+
+  async function dispatch(action, params) {
+    switch (action) {
+      case 'symbols': {
+        const record = await loadProject(params.id);
+        return projectSymbols(record.path, record.mainFile);
+      }
+      case 'search': {
+        const record = await loadProject(params.id);
+        return searchProject(record.path, record.mainFile, params.query);
+      }
+      case 'createProject': {
+        const parent = await realpath(String(params.path));
+        const name = String(params.name ?? '').trim();
+        if (
+          !name ||
+          name.includes('/') ||
+          name.includes('\\') ||
+          name === '.' ||
+          name === '..' ||
+          name.startsWith('.')
+        )
+          throw new Error('请输入有效的项目名称');
+        const root = join(parent, name);
+        await mkdir(root); // Never adopt or overwrite an existing folder.
+        const sample =
+          params.template === 'chinese'
+            ? chineseTemplate
+            : params.template === 'blank'
+              ? blankTemplate
+              : await readFile(new URL('./examples/minimal/main.tex', import.meta.url), 'utf8');
+        await writeFile(join(root, 'main.tex'), sample, { flag: 'wx' });
+        if (params.template === 'article')
+          await writeFile(
+            join(root, 'references.bib'),
+            await readFile(new URL('./examples/minimal/references.bib', import.meta.url)),
+            { flag: 'wx' },
+          );
+        return { ...(await openProject(root)), capabilities: await capabilities(params.sessionId) };
+      }
+      case 'backups': {
+        const record = await loadProject(params.id);
+        return { backups: await listBackups(record.path) };
+      }
+      case 'createVersion': {
+        const record = await loadProject(params.id);
+        const label = String(params.label || '手动版本')
+          .trim()
+          .slice(0, 80);
+        await backupProject(record.path, record.mainFile, label || '手动版本');
+        return { backups: await listBackups(record.path) };
+      }
+      case 'comments': {
+        const record = await loadProject(params.id);
+        const settings = await readProjectSettings(record.path);
+        return { threads: settings.comments || [], revision: settings.commentsRevision || 0 };
+      }
+      case 'commentUpdate': {
+        const record = await loadProject(params.id);
+        const settings = await readProjectSettings(record.path);
+        const revision = settings.commentsRevision || 0;
+        if (params.revision !== revision) throw new Error('评论已更新，请刷新后重试');
+        const threads = structuredClone(settings.comments || []);
+        const text = String(params.text || '').trim();
+        if (['add', 'reply'].includes(params.operation) && (!text || text.length > 5000))
+          throw new Error('评论请输入 1–5000 个字符');
+        const now = new Date().toISOString();
+        if (params.operation === 'add') {
+          if (threads.length >= 1000) throw new Error('项目评论数量已达上限');
+          let anchor = null;
+          if (params.anchor?.path) {
+            const path = cleanRelativePath(params.anchor.path);
+            await readProjectFile(record.path, path, config.maxFileBytes);
+            anchor = {
+              path,
+              line: Math.max(1, Math.floor(Number(params.anchor.line) || 1)),
+              quote: String(params.anchor.quote || '').slice(0, 500),
+            };
+          }
+          threads.push({
+            id: randomUUID(),
+            anchor,
+            resolved: false,
+            createdAt: now,
+            messages: [{ id: randomUUID(), text, createdAt: now }],
+          });
+        } else {
+          const thread = threads.find((item) => item.id === params.threadId);
+          if (!thread) throw new Error('评论不存在，请刷新');
+          if (params.operation === 'reply') {
+            if (thread.messages.length >= 100) throw new Error('此评论的回复数量已达上限');
+            thread.messages.push({ id: randomUUID(), text, createdAt: now });
+          } else if (params.operation === 'resolve') {
+            thread.resolved = params.resolved === true;
+          } else throw new Error('未知评论操作');
+          thread.updatedAt = now;
+        }
+        await writeProjectSettings(record.path, {
+          ...settings,
+          comments: threads,
+          commentsRevision: revision + 1,
+        });
+        return { threads, revision: revision + 1 };
+      }
+      case 'models': {
+        const providers = llm?.listProviders?.() || [];
+        const results = await Promise.allSettled(
+          providers.map(async (provider) => ({
+            ...provider,
+            models: await llm.listModels(provider.id),
+          })),
+        );
+        return {
+          providers: results
+            .filter((item) => item.status === 'fulfilled')
+            .map((item) => item.value),
+          errors: results.flatMap((item, index) =>
+            item.status === 'rejected'
+              ? [`${providers[index].name}: ${item.reason?.message || '无法读取模型'}`]
+              : [],
+          ),
+        };
+      }
+      case 'modelInfo': {
+        const model = await selectedModel(params);
+        return model ? await llm.resolveModelInfo(model.provider, model.model) : null;
+      }
+      case 'recoveryPreview': {
+        const record = await loadProject(params.id);
+        if (typeof params.backupId !== 'string' || !/^[a-zA-Z0-9-]+$/.test(params.backupId))
+          throw new Error('Invalid backup id');
+        const root = await resolveExistingInside(record.path, '.inleaf/backups/' + params.backupId);
+        const filesRoot = (await pathExists(join(root, 'files'))) ? join(root, 'files') : root;
+        const { included } = await collectPublishFiles(filesRoot, record.mainFile);
+        const entries = [];
+        for (const file of included) {
+          if (file.path === 'manifest.json') continue;
+          entries.push({
+            path: file.path,
+            data: (await readProjectBuffer(filesRoot, file.path)).buffer,
+          });
+        }
+        return scanImport(record, createZip(entries), '恢复点 ' + params.backupId, true);
+      }
+      case 'syncPdf':
+      case 'syncSource': {
+        const record = await loadProject(params.id);
+        const tools = await detectToolchain();
+        if (!tools.synctex) throw new Error('本机尚未安装 SyncTeX');
+        const settings = await readProjectSettings(record.path);
+        const pdfFile = lastCompile.get(record.id)?.pdfFile ?? settings.lastCompile?.pdfFile;
+        if (!pdfFile) throw new Error('请先编译论文');
+        const pdf = await resolveExistingInside(record.path, pdfFile);
+        let args;
+        if (action === 'syncPdf') {
+          const source = await resolveExistingInside(record.path, params.path);
+          const line = Number(params.line);
+          if (!Number.isInteger(line) || line < 1) throw new Error('Invalid source line');
+          args = ['view', '-i', `${line}:0:${source}`, '-o', pdf];
+        } else {
+          if (![params.page, params.x, params.y].every(Number.isFinite) || params.page < 1)
+            throw new Error('Invalid PDF coordinates');
+          args = ['edit', '-o', `${params.page}:${params.x}:${params.y}:${pdf}`];
+        }
+        const { stdout } = await runFile(tools.synctex, args, {
+          cwd: record.path,
+          timeout: 10000,
+          maxBuffer: 1024 * 1024,
+        });
+        const value = (key) => new RegExp('^' + key + ':(.*)$', 'm').exec(stdout)?.[1]?.trim();
+        if (action === 'syncPdf') {
+          const page = Number(value('Page'));
+          if (!page) throw new Error('未找到对应的 PDF 位置，请重新编译');
+          return { page };
+        }
+        const input = value('Input');
+        if (!input) throw new Error('此 PDF 位置没有对应的源码');
+        const path = relative(record.path, resolve(record.path, input)).split(sep).join('/');
+        await resolveExistingInside(record.path, path);
+        return { path, line: Number(value('Line')) || 1 };
+      }
+      case 'bootstrap': {
+        const recent = await registry.list();
+        const last = await registry.last();
+        return {
+          version: VERSION,
+          recent: recent.slice(0, 12).map((record) => projectView(record)),
+          lastProjectId: last?.id,
+          capabilities: await capabilities(params.sessionId),
+        };
+      }
+      case 'open': {
+        const opened = await openProject(params.path);
+        return { ...opened, capabilities: await capabilities(params.sessionId) };
+      }
+      case 'recent': {
+        return {
+          recent: (await registry.list()).slice(0, 20).map((record) => projectView(record)),
+        };
+      }
+      case 'refresh': {
+        const record = await loadProject(params.id);
+        const settings = await readProjectSettings(record.path);
+        const scanned = await scanProject(record.path, record.mainFile);
+        const detected = detectMainFile(scanned.files, settings.mainFile);
+        if (detected !== record.mainFile) {
+          record.mainFile = detected;
+          await registry.upsert(record);
+        }
+        return {
+          ...(await projectPayload(record)),
+          capabilities: await capabilities(params.sessionId),
+        };
+      }
+      case 'forget': {
+        await registry.remove(params.id);
+        return { removed: true };
+      }
+      case 'tree': {
+        const record = await loadProject(params.id);
+        return await scanProject(record.path, record.mainFile);
+      }
+      case 'file': {
+        const record = await loadProject(params.id);
+        const read = await readProjectFile(record.path, params.path, config.maxFileBytes);
+        const target = resolveInside(record.path, params.path);
+        const info = await stat(target);
+        return {
+          ...read,
+          path: params.path,
+          ext: extname(params.path).toLowerCase(),
+          url: `${RAW_PATH}?id=${encodeURIComponent(record.id)}&path=${encodeURIComponent(params.path)}&v=${info.mtimeMs}`,
+        };
+      }
+      case 'save': {
+        const record = await loadProject(params.id);
+        const target = resolveInside(record.path, params.path);
+        let currentMtime;
+        try {
+          currentMtime = (await stat(target)).mtimeMs;
+        } catch {
+          currentMtime = undefined;
+        }
+        if (params.baseMtime !== undefined && (currentMtime ?? null) !== params.baseMtime) {
+          let text = '';
+          try {
+            text = (await readProjectFile(record.path, params.path, config.maxFileBytes)).text;
+          } catch {
+            text = '';
+          }
+          return {
+            conflict: true,
+            mtimeMs: currentMtime ?? null,
+            text,
+            diff: unifiedDiff(text, String(params.text ?? '')),
+          };
+        }
+        const written = await writeProjectFile(
+          record.path,
+          params.path,
+          String(params.text ?? ''),
+          {
+            backup: true,
+            label: 'save',
+          },
+        );
+        return { ...written, conflict: false };
+      }
+      case 'createFile': {
+        const record = await loadProject(params.id);
+        const written = await writeProjectFile(
+          record.path,
+          params.path,
+          String(params.text ?? ''),
+          { createOnly: true },
+        );
+        return { ...written, tree: await scanProject(record.path, record.mainFile) };
+      }
+      case 'renameFile': {
+        const record = await loadProject(params.id);
+        assertEditablePath(params.from);
+        assertEditablePath(params.to);
+        const from = await safeTarget(record.path, params.from);
+        const to = await safeTarget(record.path, params.to);
+        if (await pathExists(to)) throw new Error('The destination already exists');
+        await mkdir(dirname(to), { recursive: true });
+        await rename(from, to);
+        if (record.mainFile === params.from) {
+          record.mainFile = params.to;
+          await registry.upsert(record);
+        }
+        return {
+          from: params.from,
+          to: params.to,
+          tree: await scanProject(record.path, record.mainFile),
+        };
+      }
+      case 'deleteFile': {
+        const record = await loadProject(params.id);
+        const trashed = await trashProjectFile(record.path, params.path);
+        if (record.mainFile === params.path) {
+          const scanned = await scanProject(record.path, undefined);
+          record.mainFile = detectMainFile(scanned.files);
+          await registry.upsert(record);
+        }
+        return { trashed, tree: await scanProject(record.path, record.mainFile) };
+      }
+      case 'settings': {
+        const record = await loadProject(params.id);
+        const settings = await readProjectSettings(record.path);
+        const nextName = params.name === undefined ? record.name : projectName(params.name);
+        if (params.mainFile !== undefined) {
+          const nextMain = cleanRelativePath(params.mainFile);
+          if (!/\.(tex|ltx)$/i.test(nextMain)) throw new Error('The main file must be a .tex file');
+          await resolveExistingInside(record.path, nextMain);
+          record.mainFile = nextMain;
+        }
+        if (params.engine !== undefined) {
+          const engine = String(params.engine);
+          if (
+            !['auto', 'xelatex', 'lualatex', 'pdflatex', 'tectonic', 'latexmk'].includes(engine)
+          ) {
+            throw new Error('Unsupported engine');
+          }
+          record.engine = engine;
+        }
+        await writeProjectSettings(record.path, {
+          ...settings,
+          name: nextName,
+          mainFile: record.mainFile,
+          engine: record.engine,
+        });
+        record.name = nextName;
+        await registry.upsert(record);
+        return {
+          ...(await projectPayload(record)),
+          capabilities: await capabilities(params.sessionId),
+        };
+      }
+      case 'compile': {
+        const record = await loadProject(params.id);
+        return await compileFor(record, params.engine);
+      }
+      case 'log': {
+        const record = await loadProject(params.id);
+        const settings = await readProjectSettings(record.path);
+        const memory = lastCompile.get(record.id);
+        if (memory !== undefined) {
+          return {
+            summary: settings.lastCompile,
+            log: memory.log,
+            errors: memory.errors,
+            warnings: memory.warnings,
+            ok: memory.ok,
+          };
+        }
+        let log = '';
+        try {
+          log = await readFile(join(record.path, '.inleaf', 'last-compile.log'), 'utf8');
+        } catch {
+          log = '';
+        }
+        return {
+          summary: settings.lastCompile,
+          log,
+          errors: settings.lastCompile?.errors ?? [],
+          warnings: settings.lastCompile?.warnings ?? [],
+          ok: settings.lastCompile?.ok,
+        };
+      }
+      case 'publishPreview': {
+        const record = await loadProject(params.id);
+        const { entries, included, excluded } = await zipEntriesFor(record);
+        const exportId = randomUUID();
+        for (const [key, value] of exports)
+          if (Date.now() - value.createdAt > 60 * 60 * 1000) {
+            value.bridge?.close();
+            exports.delete(key);
+          }
+        if (exports.size >= 5) {
+          const key = exports.keys().next().value;
+          exports.get(key).bridge?.close();
+          exports.delete(key);
+        }
+        exports.set(exportId, {
+          projectId: record.id,
+          entries,
+          mainFile: record.mainFile,
+          engine: record.engine,
+          name: record.name,
+          createdAt: Date.now(),
+        });
+        const settings = await readProjectSettings(record.path);
+        return {
+          exportId,
+          projectName: record.name,
+          files: included.map((file) => ({ path: file.path, size: file.size })),
+          excluded: excluded.slice(0, 200),
+          excludedCount: excluded.length,
+          totalBytes: included.reduce((sum, file) => sum + file.size, 0),
+          publishedAt: settings.publishedAt,
+          baselineId: settings.baselineId,
+        };
+      }
+      case 'publishZip': {
+        const record = await loadProject(params.id);
+        const frozen = exports.get(params.exportId);
+        if (!frozen || frozen.projectId !== record.id)
+          throw new Error('发布预览已过期，请重新打开发布窗口');
+        return {
+          url: `${ZIP_PATH}?id=${encodeURIComponent(record.id)}&exportId=${params.exportId}`,
+          filename: projectZipName(frozen.name || record.name),
+          files: frozen.entries.length,
+        };
+      }
+      case 'publishOverleaf': {
+        const record = await loadProject(params.id);
+        const frozen = exports.get(params.exportId);
+        if (!frozen || frozen.projectId !== record.id)
+          throw new Error('发布预览已过期，请重新打开发布窗口');
+        if (!frozen.bridge || frozen.bridge.expiresAt <= Date.now()) {
+          frozen.bridge?.close();
+          frozen.bridge = await createOverleafBridge({
+            archive: createZip(frozen.entries),
+            mainFile: frozen.mainFile,
+            engine: frozen.engine,
+            name: frozen.name,
+            filename: projectZipName(frozen.name || record.name),
+          });
+        }
+        return { url: frozen.bridge.url, expiresAt: frozen.bridge.expiresAt };
+      }
+      case 'markPublished': {
+        const record = await loadProject(params.id);
+        if (params.confirmed !== true) throw new Error('请先确认 Overleaf 已创建项目');
+        const frozen = exports.get(params.exportId);
+        if (!frozen || frozen.projectId !== record.id) throw new Error('发布快照已过期');
+        const manifest = await snapshotPublished(record.path, frozen.mainFile, frozen.entries);
+        await registry.upsert(record);
+        return {
+          id: manifest.id,
+          createdAt: manifest.createdAt,
+          files: manifest.files.length,
+        };
+      }
+      case 'importScan': {
+        const record = await loadProject(params.id);
+        const buffer = decodeBase64(params.data);
+        return await scanImport(
+          record,
+          buffer,
+          typeof params.name === 'string' ? params.name : 'Overleaf.zip',
+        );
+      }
+      case 'importApply': {
+        const record = await loadProject(params.id);
+        return await applyImport(record, params);
+      }
+      case 'cancelCitationVerify': {
+        citationRuns.get(params.verificationId)?.abort();
+        return { cancelled: true };
+      }
+      case 'verifyCitation': {
+        // Verification uses the submitted metadata snapshot and performs no project writes.
+        if (!(await registry.get(params.id))) throw new Error('请先打开项目');
+        if (citationRuns.size >= 4) throw new Error('正在核验其他文献，请稍后重试');
+        const verificationId = String(params.verificationId || randomUUID());
+        if (citationRuns.has(verificationId)) throw new Error('核验请求已在运行');
+        const controller = new AbortController();
+        citationRuns.set(verificationId, controller);
+        const timeout = setTimeout(() => controller.abort(), 90000);
+        const model = await selectedModel(params);
+        try {
+          return await verifyCitation({
+            entry: params.entry,
+            web,
+            llm,
+            model,
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(timeout);
+          citationRuns.delete(verificationId);
+        }
+      }
+      case 'cancelAI': {
+        aiRuns.get(params.id)?.abort();
+        return { cancelled: true };
+      }
+      case 'aiPropose': {
+        const record = await loadProject(params.id);
+        const selection =
+          params.selection === undefined
+            ? undefined
+            : {
+                text:
+                  typeof params.selection.text === 'string'
+                    ? params.selection.text.slice(0, 200_000)
+                    : '',
+                path:
+                  typeof params.selection.path === 'string'
+                    ? cleanRelativePath(params.selection.path)
+                    : params.path,
+                startLine: params.selection.startLine,
+                endLine: params.selection.endLine,
+                start: params.selection.start,
+                end: params.selection.end,
+              };
+        const model = await selectedModel(params);
+        const compile = lastCompile.get(record.id);
+        const controller = new AbortController();
+        aiRuns.set(record.id, controller);
+        const timeout = setTimeout(() => controller.abort(), config.aiTimeoutMs);
+        try {
+          return await proposeWithModel({
+            signal: controller.signal,
+            llm,
+            model,
+            project: record,
+            scope: ['selection', 'project', 'files'].includes(params.scope) ? params.scope : 'file',
+            paths: params.paths,
+            activePath:
+              params.path === undefined ? record.mainFile : cleanRelativePath(params.path),
+            selection,
+            instruction: String(params.instruction ?? '').slice(0, 20_000),
+            mode: params.mode === 'explain' || params.mode === 'debug' ? params.mode : 'edit',
+            compile: compile ? { ...compile, logTail: compile.log?.slice(-12000) } : undefined,
+            history: params.history,
+            maxChars: config.aiContextChars,
+            store: proposals,
+          });
+        } finally {
+          clearTimeout(timeout);
+          aiRuns.delete(record.id);
+        }
+      }
+      case 'proposals': {
+        return { proposals: proposals.list(params.id) };
+      }
+      case 'proposal': {
+        const proposal = proposals.get(params.proposalId);
+        if (proposal === undefined) throw new Error('This proposal is no longer available');
+        return { proposal: publicProposal(proposal) };
+      }
+      case 'discardProposal': {
+        return { discarded: proposals.remove(params.proposalId) };
+      }
+      case 'applyProposal': {
+        const proposal = proposals.get(params.proposalId);
+        if (proposal === undefined) throw new Error('This proposal is no longer available');
+        return await applyProposalToProject(proposal, params.selections);
+      }
+      default:
+        throw new Error(`Unknown action: ${String(action)}`);
+    }
+  }
+
+  async function toolExecute(args, exec) {
+    const action = String(args.action ?? '');
+    const record = async () => {
+      if (typeof args.projectId === 'string' && args.projectId.length > 0)
+        return await loadProject(args.projectId);
+      const cwd = exec?.agent?.session?.header?.cwd ?? process.cwd();
+      const projects = await registry.list();
+      const byCwd = projects.find(
+        (project) => cwd === project.path || cwd.startsWith(project.path + sep),
+      );
+      if (byCwd !== undefined) return byCwd;
+      const last = await registry.last();
+      if (last !== undefined) return last;
+      throw new Error('No LaTeX project is open. Call action "open" with a folder path first.');
+    };
+
+    if (action === 'projects') {
+      const projects = await registry.list();
+      return {
+        ok: true,
+        summary:
+          projects.length === 0
+            ? 'No LaTeX projects are registered yet.'
+            : `${projects.length} registered project(s).`,
+        detail: projects
+          .map((project) => `${project.id}  ${project.path}  (main: ${project.mainFile ?? 'none'})`)
+          .join('\n'),
+        data: { projects: projects.map((project) => projectView(project)) },
+      };
+    }
+    if (action === 'open') {
+      const opened = await openProject(args.path);
+      return {
+        ok: true,
+        summary: `Opened ${opened.project.name} (${opened.tree.files.length} files${opened.project.mainFile === undefined ? ', no main .tex yet' : `, main ${opened.project.mainFile}`}).`,
+        data: {
+          project: opened.project,
+          files: opened.tree.files.slice(0, 200).map((file) => file.path),
+        },
+      };
+    }
+    if (action === 'tree') {
+      const project = await record();
+      const tree = await scanProject(project.path, project.mainFile);
+      return {
+        ok: true,
+        summary: `${project.name}: ${tree.files.length} files.`,
+        detail: tree.files.map((file) => file.path).join('\n'),
+        data: { projectId: project.id, files: tree.files },
+      };
+    }
+    if (action === 'read') {
+      const project = await record();
+      const read = await readProjectFile(project.path, args.path, config.maxFileBytes);
+      if (read.binary) throw new Error('That file is binary and cannot be read as text');
+      return {
+        ok: true,
+        summary: `Read ${args.path} (${read.size} bytes).`,
+        detail: read.text,
+        data: { path: args.path, size: read.size, mtimeMs: read.mtimeMs },
+      };
+    }
+    if (action === 'compile') {
+      const project = await record();
+      const result = await compileFor(project, args.engine);
+      const diagnostics = formatDiagnostics(result);
+      return {
+        ok: true,
+        summary: result.ok
+          ? `Compiled ${project.mainFile} with ${result.engine} in ${Math.round(result.durationMs / 1000)}s.`
+          : `Compilation finished with errors (${result.errors.length} error(s)).`,
+        detail: `${diagnostics}\n\nPDF: ${result.pdf === undefined ? 'not produced' : `${result.pdfFile} (${result.pdf.size} bytes)`}`,
+        data: {
+          ok: result.ok,
+          engine: result.engine,
+          durationMs: result.durationMs,
+          errors: result.errors,
+          warnings: result.warnings,
+          pdf: result.pdf === undefined ? null : { file: result.pdfFile, size: result.pdf.size },
+        },
+      };
+    }
+    if (action === 'diagnostics') {
+      const project = await record();
+      const result = lastCompile.get(project.id);
+      const settings = await readProjectSettings(project.path);
+      const summary = settings.lastCompile;
+      if (result === undefined && summary === undefined)
+        throw new Error('No compile has run yet for this project');
+      const errors = result?.errors ?? summary?.errors ?? [];
+      const warnings = result?.warnings ?? summary?.warnings ?? [];
+      return {
+        ok: true,
+        summary:
+          summary === undefined
+            ? 'Last compile diagnostics.'
+            : `Last compile ${summary.ok ? 'succeeded' : 'failed'} with ${errors.length} error(s).`,
+        detail:
+          formatDiagnostics({ errors, warnings, ok: summary?.ok }) +
+          (result === undefined ? '' : `\n\n${result.log.slice(-12_000)}`),
+        data: { errors, warnings, ok: summary?.ok },
+      };
+    }
+    if (action === 'propose_edit') {
+      const project = await record();
+      const materialized = await materializeEdits(project.path, [
+        {
+          path: args.path,
+          content: args.content,
+          summary: args.summary,
+        },
+      ]);
+      if (materialized.files.length === 0) {
+        throw new Error(
+          materialized.rejected[0]?.reason ??
+            'The proposed content is identical to the current file',
+        );
+      }
+      const file = materialized.files[0];
+      const proposal = proposals.add({
+        id: randomUUID(),
+        projectId: project.id,
+        source: 'agent',
+        createdAt: Date.now(),
+        model: 'agent',
+        message: args.summary ?? `Proposed an edit to ${file.path}.`,
+        notes: [],
+        scope: 'agent',
+        files: [file],
+        rejected: materialized.rejected,
+      });
+      return {
+        ok: true,
+        summary: `Proposed an edit to ${file.path} (+${file.additions} −${file.deletions}). Review and apply it in the inleaf panel; nothing has been written yet.`,
+        detail: unifiedDiff(file.baseText, file.targetText).slice(0, 24_000),
+        data: {
+          proposalId: proposal.id,
+          path: file.path,
+          additions: file.additions,
+          deletions: file.deletions,
+        },
+      };
+    }
+    if (action === 'proposals') {
+      const project = await record();
+      const list = proposals.list(project.id);
+      return {
+        ok: true,
+        summary: `${list.length} pending proposal(s).`,
+        detail: list
+          .map(
+            (proposal) => `${proposal.id}  ${proposal.files.map((file) => file.path).join(', ')}`,
+          )
+          .join('\n'),
+        data: { proposals: list },
+      };
+    }
+    throw new Error(`Unknown inleaf action: ${action}`);
+  }
+
+  // HTTP routes: the browser half is a view over these operations.
+  ctx.inject(['webServer'], (webCtx) => {
+    webCtx.effect(
+      () =>
+        webCtx.webServer.register({
+          kind: 'prefix',
+          path: '/plugins/dsh-inleaf/assets',
+          handler: async (request, response) => {
+            const rejection = admission(request);
+            if (rejection !== undefined) return json(response, rejection, { ok: false });
+            const asset = new URL(request.url, 'http://localhost').pathname.slice(
+              '/plugins/dsh-inleaf/assets/'.length,
+            );
+            const font = /^fonts\/KaTeX_[A-Za-z0-9_-]+\.(?:woff2|woff|ttf)$/.test(asset);
+            const name = asset;
+            if (!font && !['app.js', 'pdf.worker.mjs', 'index.html'].includes(name))
+              return json(response, 404, { ok: false });
+            try {
+              const target = join(ASSET_DIR, name);
+              const info = await stat(target);
+              response.writeHead(200, {
+                'content-type': font
+                  ? name.endsWith('.woff2')
+                    ? 'font/woff2'
+                    : name.endsWith('.woff')
+                      ? 'font/woff'
+                      : 'font/ttf'
+                  : name.endsWith('.html')
+                    ? 'text/html; charset=utf-8'
+                    : 'text/javascript; charset=utf-8',
+                'content-length': info.size,
+                'cache-control': 'no-store',
+                'x-content-type-options': 'nosniff',
+              });
+              createReadStream(target).pipe(response);
+            } catch (error) {
+              return fail(response, error);
+            }
+          },
+        }),
+      'inleaf: local assets',
+    );
+    webCtx.effect(
+      () =>
+        webCtx.webServer.register({
+          kind: 'exact',
+          path: API_PATH,
+          handler: async (request, response) => {
+            const rejection = admission(request);
+            if (rejection !== undefined)
+              return json(response, rejection, { ok: false, error: { message: 'Not authorized' } });
+            if (request.method !== 'POST')
+              return json(response, 405, { ok: false, error: { message: 'Use POST' } });
+            try {
+              const body = JSON.parse((await readBody(request, 96 * 1024 * 1024)).toString('utf8'));
+              if (typeof body?.action !== 'string') throw new Error('An action is required');
+              const params = body.params ?? {};
+              const proposalProject = params.proposalId
+                ? proposals.get(params.proposalId)?.projectId
+                : undefined;
+              if (proposalProject && params.id && proposalProject !== params.id)
+                throw new Error('Proposal does not belong to this project');
+              const data = ['cancelAI', 'verifyCitation', 'cancelCitationVerify'].includes(
+                body.action,
+              )
+                ? await dispatch(body.action, params)
+                : await locked(params.id ?? proposalProject ?? 'registry', () =>
+                    dispatch(body.action, params),
+                  );
+              return json(response, 200, { ok: true, data });
+            } catch (error) {
+              ctx.logger?.warn?.(`inleaf: ${bodyError(error)}`);
+              return fail(response, error);
+            }
+          },
+        }),
+      'inleaf: API route',
+    );
+
+    webCtx.effect(
+      () =>
+        webCtx.webServer.register({
+          kind: 'exact',
+          path: PDF_PATH,
+          handler: async (request, response) => {
+            const rejection = admission(request);
+            if (rejection !== undefined)
+              return json(response, rejection, { ok: false, error: { message: 'Not authorized' } });
+            try {
+              const url = new URL(request.url, 'http://localhost');
+              const record = await loadProject(url.searchParams.get('id'));
+              const result = lastCompile.get(record.id);
+              const settings = await readProjectSettings(record.path);
+              const pdfFile = result?.pdfFile ?? settings.lastCompile?.pdfFile;
+              if (pdfFile === undefined)
+                return json(response, 404, {
+                  ok: false,
+                  error: { message: 'No PDF has been compiled yet' },
+                });
+              const target = await resolveExistingInside(record.path, pdfFile);
+              const info = await stat(target);
+              if (!info.isFile()) throw new Error('PDF not found');
+              const range = request.headers.range;
+              if (typeof range === 'string') {
+                const match = /bytes=(\d+)-(\d*)/.exec(range);
+                if (match !== null) {
+                  const start = Number(match[1]);
+                  const end =
+                    match[2].length === 0
+                      ? info.size - 1
+                      : Math.min(Number(match[2]), info.size - 1);
+                  if (start >= 0 && start <= end) {
+                    response.writeHead(206, {
+                      'content-type': 'application/pdf',
+                      'content-length': end - start + 1,
+                      'content-range': `bytes ${start}-${end}/${info.size}`,
+                      'accept-ranges': 'bytes',
+                      'cache-control': 'no-store',
+                    });
+                    createReadStream(target, { start, end }).pipe(response);
+                    return;
+                  }
+                }
+              }
+              response.writeHead(200, {
+                'content-type': 'application/pdf',
+                'content-length': info.size,
+                'accept-ranges': 'bytes',
+                'cache-control': 'no-store',
+                'content-disposition': `inline; filename="${basename(pdfFile).replace(/[^\w.-]+/g, '-')}"`,
+              });
+              createReadStream(target).pipe(response);
+            } catch (error) {
+              return json(response, 404, { ok: false, error: { message: bodyError(error) } });
+            }
+          },
+        }),
+      'inleaf: PDF route',
+    );
+
+    webCtx.effect(
+      () =>
+        webCtx.webServer.register({
+          kind: 'exact',
+          path: ZIP_PATH,
+          handler: async (request, response) => {
+            const rejection = admission(request);
+            if (rejection !== undefined)
+              return json(response, rejection, { ok: false, error: { message: 'Not authorized' } });
+            try {
+              const url = new URL(request.url, 'http://localhost');
+              const record = await loadProject(url.searchParams.get('id'));
+              const frozen = exports.get(url.searchParams.get('exportId'));
+              if (!frozen || frozen.projectId !== record.id) throw new Error('发布快照已过期');
+              const archive = createZip(frozen.entries);
+              const filename = projectZipName(frozen.name || record.name);
+              response.writeHead(200, {
+                'content-type': 'application/zip',
+                'content-length': archive.length,
+                'content-disposition': `attachment; filename="project.zip"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+                'cache-control': 'no-store',
+              });
+              response.end(archive);
+            } catch (error) {
+              return json(response, 400, { ok: false, error: { message: bodyError(error) } });
+            }
+          },
+        }),
+      'inleaf: ZIP route',
+    );
+
+    webCtx.effect(
+      () =>
+        webCtx.webServer.register({
+          kind: 'exact',
+          path: RAW_PATH,
+          handler: async (request, response) => {
+            const rejection = admission(request);
+            if (rejection !== undefined)
+              return json(response, rejection, { ok: false, error: { message: 'Not authorized' } });
+            try {
+              const url = new URL(request.url, 'http://localhost');
+              const record = await loadProject(url.searchParams.get('id'));
+              const relativePath = url.searchParams.get('path');
+              const target = await resolveExistingInside(record.path, relativePath);
+              const info = await stat(target);
+              if (!info.isFile() || info.size > 24 * 1024 * 1024)
+                throw new Error('File is not previewable');
+              const ext = extname(target).toLowerCase();
+              const types = {
+                '.png': 'image/png',
+                '.jpg': 'image/jpeg',
+                '.jpeg': 'image/jpeg',
+                '.gif': 'image/gif',
+                '.webp': 'image/webp',
+                '.svg': 'image/svg+xml',
+                '.pdf': 'application/pdf',
+              };
+              response.writeHead(200, {
+                'content-type': types[ext] ?? 'application/octet-stream',
+                'content-security-policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+                'x-content-type-options': 'nosniff',
+                'content-length': info.size,
+                'cache-control': 'no-store',
+              });
+              createReadStream(target).pipe(response);
+            } catch (error) {
+              return json(response, 404, { ok: false, error: { message: bodyError(error) } });
+            }
+          },
+        }),
+      'inleaf: raw preview route',
+    );
+  });
+
+  // The agent-facing surface shares the same operations as the Studio UI.
+  ctx.inject(['tools'], (toolsCtx) => {
+    toolsCtx.effect(
+      () =>
+        toolsCtx.tools.register({
+          name: 'inleaf',
+          description:
+            'Work with a local LaTeX project through inleaf: list/open projects, inspect the file tree, read source, compile locally, inspect diagnostics, view pending proposals, or submit a complete-file edit for review. propose_edit only creates a reviewable diff; it never writes to disk. Only the person can apply or reject a proposal in the inleaf panel. Read the file first, preserve its preamble and structure, and include complete new file content when proposing.',
+          parameters: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              action: {
+                type: 'string',
+                enum: [
+                  'projects',
+                  'open',
+                  'tree',
+                  'read',
+                  'compile',
+                  'diagnostics',
+                  'propose_edit',
+                  'proposals',
+                ],
+                description: 'The operation to perform.',
+              },
+              projectId: {
+                type: 'string',
+                description:
+                  'Registered project id; defaults to the project containing the Session working directory, then the most recently opened project.',
+              },
+              path: {
+                type: 'string',
+                description:
+                  'Project-relative path for opening or reading a source file, or for propose_edit.',
+              },
+              content: {
+                type: 'string',
+                description:
+                  'Complete proposed file content; used only by propose_edit and never written directly.',
+              },
+              summary: {
+                type: 'string',
+                description: 'One-sentence description of a proposed edit.',
+              },
+              engine: {
+                type: 'string',
+                enum: ['auto', 'xelatex', 'lualatex', 'pdflatex', 'tectonic', 'latexmk'],
+                description: 'Optional engine override for compile.',
+              },
+            },
+            required: ['action'],
+          },
+          output: {
+            schema: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                ok: { type: 'boolean' },
+                summary: { type: 'string' },
+                detail: { type: 'string' },
+                data: { type: 'object', additionalProperties: true },
+              },
+              required: ['ok', 'summary'],
+            },
+            render: (_args, value) => [
+              {
+                type: 'text',
+                text: `${value.summary}${value.detail === undefined ? '' : `\n\n${value.detail}`}`,
+              },
+            ],
+          },
+          async execute(args, exec) {
+            const project = args.projectId ?? (await registry.last())?.id ?? 'registry';
+            return await locked(project, () => toolExecute(args, exec));
+          },
+        }),
+      'inleaf: agent tool',
+    );
+  });
+}
+
+function bodyError(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export const name = 'inleaf';

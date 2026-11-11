@@ -1,0 +1,68 @@
+% !TEX program = pdflatex
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,booktabs}
+\usepackage[a4paper,margin=2.8cm]{geometry}
+\usepackage[colorlinks=true,allcolors=black]{hyperref}
+\title{A Quieter Space for Scientific Thought}
+\author{inleaf \quad / \quad A sample manuscript}
+\date{November 2026}
+\begin{document}
+\maketitle
+\begin{abstract}
+Good ideas need room to develop. This sample manuscript introduces a local
+writing workflow in which source files, mathematical notation, and a rendered
+paper remain close at hand. It provides a small working example for editing,
+compilation, references, and reviewable revisions.
+\end{abstract}
+\section{Introduction}
+Writing is part of reasoning. A sentence makes an assumption visible, an
+equation exposes a dependency, and a well-placed reference connects an argument
+to the work that came before it. A writing environment can support this process
+by keeping the document easy to navigate and changes easy to inspect.
+
+This document is a demonstration. Its purpose is to give you a real LaTeX
+project that can be compiled and edited immediately.
+\section{A local writing workflow}
+\label{sec:workflow}
+The project is an ordinary folder. The manuscript is stored in
+\texttt{main.tex}, and bibliographic entries are stored in
+\texttt{references.bib}. You can use your existing backup system and exchange
+these files with collaborators through a standard ZIP archive.
+\subsection{Keeping changes reviewable}
+A proposed revision can be compared with the original passage before it is
+accepted. Separating a suggestion from its application makes it possible to
+retain the parts that help the argument while continuing to refine the rest.
+\subsection{Mathematical notation}
+Information theory provides a familiar example of concise notation
+\cite{shannon1948}. For a discrete probability distribution, entropy is
+\begin{equation}
+  H(X) = -\sum_{i=1}^{n} p_i \log_2 p_i,
+  \label{eq:entropy}
+\end{equation}
+where $p_i$ denotes the probability of outcome $i$. Equation~\eqref{eq:entropy}
+is included here to exercise mathematical rendering and cross-references.
+\section{Working with a manuscript}
+\begin{table}[h]
+\centering
+\caption{A small set of writing actions.}
+\begin{tabular}{ll}
+\toprule
+Action & Result \\
+\midrule
+Edit source & Save changes to the local project \\
+Compile & Refresh the typeset manuscript \\
+Review a proposal & Choose which changes to accept \\
+Export source & Prepare a project for collaboration \\
+\bottomrule
+\end{tabular}
+\end{table}
+Use the outline to move between sections. Type a citation command to see
+available bibliography keys, or search for a phrase across the project.
+\section{Conclusion}
+A manuscript develops through many small decisions. Keeping the source,
+preview, and revision history accessible helps those decisions remain part of
+the writing process.
+\bibliographystyle{plain}
+\bibliography{references}
+\end{document}
