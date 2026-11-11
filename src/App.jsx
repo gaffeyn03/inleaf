@@ -1419,12 +1419,15 @@ export default function App({ ctx = {} }) {
         onSubmit={finishCreate}
       >
         <div className="il-form-row">
-          <Icon name={creating.kind === 'folder' ? 'folder' : 'file'} size={14} />
+          <Icon name={creating.kind === 'folder' ? 'folder' : 'file'} size={18} />
           <input
             autoFocus
             className="il-create-name"
             aria-label={creating.kind === 'folder' ? '新文件夹名称' : '新文件名称'}
-            placeholder={creating.kind === 'folder' ? '文件夹名称' : '文件名.tex'}
+            placeholder={creating.kind === 'folder' ? '新文件夹' : '新文件名'}
+            style={{
+              width: `${Math.max(14, Math.min(34, [...creating.name].reduce((n, char) => n + (char.charCodeAt(0) > 255 ? 2 : 1), 0) + 2))}ch`,
+            }}
             value={creating.name}
             disabled={creating.pending}
             onChange={(event) => setCreating({ ...creating, name: event.target.value, error: '' })}
