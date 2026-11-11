@@ -2632,3 +2632,23 @@ html[data-platform='darwin'] .il-header {
   max-height: 100%;
   object-fit: contain;
 }
+
+.il-create-inline {
+  padding: 6px 8px;
+}
+.il-create-inline .il-form-row {
+  gap: 4px;
+}
+.il-create-inline .il-field {
+  min-width: 0;
+  padding: 6px;
+}
+.il-create-inline small {
+  display: block;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  margin: 4px 0;
+}
+.il-create-inline .il-create-error {
+  color: var(--error);
+}

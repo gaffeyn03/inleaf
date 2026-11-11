@@ -206,6 +206,9 @@ export default function App({ ctx = {} }) {
   const [modal, setModal] = useState('');
   const [folder, setFolder] = useState('');
   const [newName, setNewName] = useState('');
+  const [creating, setCreating] = useState(null);
+  const [selectedFolder, setSelectedFolder] = useState('');
+  const creationLock = useRef(false);
   const [renameFrom, setRenameFrom] = useState('');
   const [template, setTemplate] = useState('article');
   const [publish, setPublish] = useState(null);
@@ -357,6 +360,8 @@ export default function App({ ctx = {} }) {
     setSidebarTab('files');
     setTree(payload.tree?.files || []);
     setDirectories(payload.tree?.directories || []);
+    setCreating(null);
+    setSelectedFolder('');
     setMedia(null);
     storeDocuments({});
     setActive('');
@@ -488,6 +493,7 @@ export default function App({ ctx = {} }) {
       }
       storeDocuments((prior) => ({ ...prior, [path]: { ...file, dirty: false } }));
     }
+    setSelectedFolder(path.split('/').slice(0, -1).join('/'));
     setMedia(null);
     setActive(path);
     setSelection(null);
@@ -920,18 +926,34 @@ export default function App({ ctx = {} }) {
       setBusy('');
     }
   }
-  async function createFolder() {
-    if (!newName.trim()) return;
-    await request('createFolder', { id: project.id, path: newName.trim() });
-    await refresh();
-    setModal('');
+  function startCreate(kind) {
+    setSidebarTab('files');
+    setFilter('');
+    setCreating({ kind, parent: selectedFolder, name: '', pending: false, error: '' });
   }
-  async function createFile() {
-    const result = await request('createFile', { id: project.id, path: newName, text: '' });
-    setTree(result.tree.files);
-    setDirectories(result.tree.directories || []);
-    setModal('');
-    await openFile(newName);
+  async function finishCreate(event) {
+    event.preventDefault();
+    if (!creating?.name.trim() || creationLock.current) return;
+    creationLock.current = true;
+    const path = [creating.parent, creating.name.trim()].filter(Boolean).join('/');
+    setCreating((value) => ({ ...value, pending: true, error: '' }));
+    try {
+      await request(creating.kind === 'folder' ? 'createFolder' : 'createFile', {
+        id: project.id,
+        path,
+        text: '',
+      });
+      await refresh();
+      setCollapsed(
+        (prior) => new Set([...prior].filter((folder) => !path.startsWith(folder + '/'))),
+      );
+      setCreating(null);
+      if (creating.kind === 'file') await openFile(path);
+    } catch (error) {
+      setCreating((value) => value && { ...value, pending: false, error: error.message });
+    } finally {
+      creationLock.current = false;
+    }
   }
   async function updateSettings(change) {
     const result = await request('settings', { id: project.id, ...change });
@@ -1407,10 +1429,8 @@ export default function App({ ctx = {} }) {
     const titles = {
       open: '打开本地项目',
       newProject: '新建论文',
-      newFile: '新建文件',
       renameFile: '重命名文件或文件夹',
       renameProject: '修改项目名称',
-      newFolder: '新建文件夹',
       collaboration: 'Overleaf 协作',
       publish: '与 Overleaf 协作',
       import: importReport?.recovery ? '审阅版本恢复' : '审阅导入的修改',
@@ -1514,18 +1534,15 @@ export default function App({ ctx = {} }) {
           </Button>
         </div>
       );
-    } else if (modal === 'renameProject' || modal === 'newFolder') {
+    } else if (modal === 'renameProject') {
       const submit = async () => {
         if (!newName.trim() || busy) return;
-        if (modal === 'newFolder') return createFolder();
         await updateSettings({ name: newName.trim() });
         setModal('');
       };
       body = (
         <>
-          <label className="il-label">
-            {modal === 'newFolder' ? '文件夹名称或项目相对路径' : '项目名称'}
-          </label>
+          <label className="il-label">项目名称</label>
           <input
             autoFocus
             className="il-field"
@@ -1537,7 +1554,7 @@ export default function App({ ctx = {} }) {
       );
       footer = (
         <Button primary disabled={!!busy || !newName.trim()} onClick={safe(submit)}>
-          {modal === 'newFolder' ? '创建文件夹' : '保存名称'}
+          保存名称
         </Button>
       );
     } else if (modal === 'renameFile') {
@@ -1563,25 +1580,6 @@ export default function App({ ctx = {} }) {
           disabled={!!busy || !newName.trim() || newName.trim() === renameFrom}
         >
           保存名称
-        </Button>
-      );
-    } else if (modal === 'newFile') {
-      body = (
-        <>
-          <label className="il-label">相对于项目根目录的文件路径</label>
-          <input
-            autoFocus
-            className="il-field"
-            placeholder="sections/introduction.tex"
-            value={newName}
-            onChange={(event) => setNewName(event.target.value)}
-            onKeyDown={(event) => event.key === 'Enter' && safe(createFile)()}
-          />
-        </>
-      );
-      footer = (
-        <Button primary onClick={safe(createFile)} disabled={!newName || !!busy}>
-          创建文件
         </Button>
       );
     } else if (modal === 'publish') {
@@ -2194,8 +2192,7 @@ export default function App({ ctx = {} }) {
                       title="新建文件"
                       disabled={!!busy}
                       onClick={() => {
-                        setNewName('');
-                        setModal('newFile');
+                        startCreate('file');
                       }}
                     >
                       <Icon name="plus" size={14} />
@@ -2206,8 +2203,7 @@ export default function App({ ctx = {} }) {
                       aria-label="新建文件夹"
                       disabled={!!busy}
                       onClick={() => {
-                        setNewName('');
-                        setModal('newFolder');
+                        startCreate('folder');
                       }}
                     >
                       <Icon name="folder" size={14} />
@@ -2233,6 +2229,56 @@ export default function App({ ctx = {} }) {
                   <kbd>⌘P</kbd>
                 </div>
                 <div className="il-tree">
+                  {creating && (
+                    <form className="il-create-inline" onSubmit={finishCreate}>
+                      {creating.parent && <small>{creating.parent}/</small>}
+                      <div className="il-form-row">
+                        <Icon name={creating.kind === 'folder' ? 'folder' : 'file'} size={14} />
+                        <input
+                          autoFocus
+                          className="il-field"
+                          aria-label={creating.kind === 'folder' ? '新文件夹名称' : '新文件名称'}
+                          placeholder={
+                            creating.kind === 'folder' ? '文件夹名称' : '文件名，如 section.tex'
+                          }
+                          value={creating.name}
+                          disabled={creating.pending}
+                          onChange={(event) =>
+                            setCreating({ ...creating, name: event.target.value, error: '' })
+                          }
+                          onKeyDown={(event) => {
+                            if (event.key === 'Escape' && !creating.pending) {
+                              event.preventDefault();
+                              setCreating(null);
+                            }
+                          }}
+                        />
+                        <button
+                          type="submit"
+                          className="il-icon"
+                          title="创建（Enter）"
+                          disabled={creating.pending || !creating.name.trim()}
+                        >
+                          <Icon name="check" size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="il-icon"
+                          title="取消（Esc）"
+                          disabled={creating.pending}
+                          onClick={() => setCreating(null)}
+                        >
+                          <Icon name="close" size={14} />
+                        </button>
+                      </div>
+                      {creating.error && (
+                        <small role="alert" className="il-create-error">
+                          {creating.error}
+                        </small>
+                      )}
+                    </form>
+                  )}
+
                   {rows
                     .filter(
                       (row) =>
@@ -2263,13 +2309,17 @@ export default function App({ ctx = {} }) {
                         style={{ paddingLeft: 8 + (row.path.split('/').length - 1) * 12 }}
                         onClick={safe(() => {
                           if (row.folder) {
+                            setSelectedFolder(row.path);
                             setCollapsed((prior) => {
                               const next = new Set(prior);
                               if (next.has(row.path)) next.delete(row.path);
                               else next.add(row.path);
                               return next;
                             });
-                          } else return openFile(row.path);
+                          } else {
+                            setSelectedFolder(row.path.split('/').slice(0, -1).join('/'));
+                            return openFile(row.path);
+                          }
                         })}
                       >
                         {row.folder ? (
@@ -2461,8 +2511,7 @@ export default function App({ ctx = {} }) {
                   <div className="il-empty-state">
                     <Button
                       onClick={() => {
-                        setNewName('');
-                        setModal('newFile');
+                        startCreate('file');
                       }}
                     >
                       新建文件
