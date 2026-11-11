@@ -315,6 +315,42 @@ test('empty folders persist and folder renames preserve nested main files and me
     assert.ok(file.url.startsWith('/plugins/dsh-inleaf/raw?'));
   }
 });
+test('explorer copies binary files and folders, preserves originals and can undo folder deletion', async () => {
+  const folderRoot = join(temporary, 'file-operations');
+  await mkdir(folderRoot);
+  const { id } = (await action('open', { path: folderRoot })).project;
+  await action('createFolder', { id, path: 'figures/empty' });
+  const bytes = Buffer.from([0, 255, 1, 2, 0, 128]);
+  await writeFile(join(folderRoot, 'figures', 'plot.png'), bytes);
+  await action('createFile', { id, path: 'figures/main.tex', text: 'source' });
+  await action('settings', { id, mainFile: 'figures/main.tex' });
+  const copy = await action('copyFile', { id, from: 'figures', parent: '' });
+  assert.equal(copy.to, 'figures 副本');
+  assert.deepEqual(await readFile(join(folderRoot, copy.to, 'plot.png')), bytes);
+  assert.ok((await action('refresh', { id })).tree.directories.includes(copy.to + '/empty'));
+  const again = await action('copyFile', { id, from: 'figures', parent: '' });
+  assert.equal(again.to, 'figures 副本 2');
+  await assert.rejects(action('copyFile', { id, from: 'figures', parent: 'figures/empty' }));
+  await assert.rejects(action('copyFile', { id, from: 'figures', parent: '../outside' }));
+  await action('renameFile', { id, from: 'figures', to: 'moved' });
+  assert.equal((await action('refresh', { id })).project.mainFile, 'moved/main.tex');
+  const removed = await action('deleteFile', { id, path: 'moved' });
+  assert.ok(!(await action('refresh', { id })).tree.directories.includes('moved'));
+  await action('restoreDeleted', {
+    id,
+    path: 'moved',
+    trashed: removed.trashed,
+    mainFile: 'moved/main.tex',
+  });
+  assert.deepEqual(await readFile(join(folderRoot, 'moved', 'plot.png')), bytes);
+  assert.equal((await action('refresh', { id })).project.mainFile, 'moved/main.tex');
+  const deletedFile = await action('deleteFile', { id, path: 'moved/plot.png' });
+  await writeFile(join(folderRoot, 'moved', 'plot.png'), 'new');
+  await assert.rejects(
+    action('restoreDeleted', { id, path: 'moved/plot.png', trashed: deletedFile.trashed }),
+  );
+  assert.equal(await readFile(join(folderRoot, 'moved', 'plot.png'), 'utf8'), 'new');
+});
 test('comments persist anchors and replies and reject stale concurrent updates', async () => {
   const first = await action('commentUpdate', {
     id,

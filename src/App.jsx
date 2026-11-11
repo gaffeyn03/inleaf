@@ -208,7 +208,11 @@ export default function App({ ctx = {} }) {
   const [creating, setCreating] = useState(null);
   const [selectedFolder, setSelectedFolder] = useState('');
   const [selectedTreePath, setSelectedTreePath] = useState('');
+  const [fileMenu, setFileMenu] = useState(null);
+  const [fileClipboard, setFileClipboard] = useState(null);
+  const [lastDeleted, setLastDeleted] = useState(null);
   const creationLock = useRef(false);
+  const treeRef = useRef(null);
   const [renameFrom, setRenameFrom] = useState('');
   const [template, setTemplate] = useState('article');
   const [publish, setPublish] = useState(null);
@@ -923,7 +927,106 @@ export default function App({ ctx = {} }) {
       setBusy('');
     }
   }
+  function selectTree(path, folder = directories.includes(path)) {
+    setSelectedTreePath(path);
+    setSelectedFolder(folder ? path : path.split('/').slice(0, -1).join('/'));
+  }
+  function treeMenu(event, path = '', folder = false) {
+    event.preventDefault();
+    event.stopPropagation();
+    selectTree(path, folder);
+    setFileMenu({
+      x: Math.min(event.clientX, window.innerWidth - 210),
+      y: Math.min(event.clientY, window.innerHeight - 310),
+      path,
+    });
+  }
+  function clipFile(cut) {
+    if (!selectedTreePath) return;
+    setFileClipboard({ id: project.id, path: selectedTreePath, cut });
+    setFileMenu(null);
+  }
+  async function pasteFile() {
+    setFileMenu(null);
+    if (!fileClipboard || fileClipboard.id !== project.id || busy) return;
+    await saveAll();
+    const from = fileClipboard.path;
+    if (fileClipboard.cut) {
+      const to = [selectedFolder, from.split('/').at(-1)].filter(Boolean).join('/');
+      if (to === from) return;
+      await request('renameFile', { id: project.id, from, to });
+      const next = {};
+      for (const [path, value] of Object.entries(latest.current.documents)) {
+        const target =
+          path === from || path.startsWith(from + '/') ? to + path.slice(from.length) : path;
+        next[target] =
+          target === path
+            ? value
+            : { ...(await request('file', { id: project.id, path: target })), dirty: false };
+      }
+      storeDocuments(next);
+      setActive((path) =>
+        path === from || path.startsWith(from + '/') ? to + path.slice(from.length) : path,
+      );
+      setFileClipboard(null);
+      selectTree(to, directories.includes(from));
+    } else {
+      const result = await request('copyFile', { id: project.id, from, parent: selectedFolder });
+      selectTree(result.to, directories.includes(from));
+    }
+    await refresh();
+  }
+  async function deleteEntry(path = selectedTreePath) {
+    setFileMenu(null);
+    if (!path || busy) return;
+    await saveAll();
+    const result = await request('deleteFile', { id: project.id, path });
+    setLastDeleted({
+      id: project.id,
+      path,
+      trashed: result.trashed,
+      mainFile:
+        project.mainFile === path || project.mainFile?.startsWith(path + '/')
+          ? project.mainFile
+          : undefined,
+    });
+    const deleted = Object.keys(latest.current.documents).filter(
+      (name) => name === path || name.startsWith(path + '/'),
+    );
+    await reloadDocuments([], deleted);
+    setSelectedTreePath('');
+    setSelectedFolder(path.split('/').slice(0, -1).join('/'));
+    await refresh();
+    treeRef.current?.focus();
+    notify('已移到恢复区，可撤销删除');
+  }
+  async function undoDelete() {
+    setFileMenu(null);
+    if (!lastDeleted || lastDeleted.id !== project.id) return;
+    await request('restoreDeleted', lastDeleted);
+    setLastDeleted(null);
+    await refresh();
+  }
+  function treeKeys(event) {
+    if (event.target.closest('input,textarea,[contenteditable="true"]')) return;
+    const mod = event.metaKey || event.ctrlKey;
+    const key = event.key.toLowerCase();
+    let action;
+    if (mod && key === 'c') action = () => clipFile(false);
+    if (mod && key === 'x') action = () => clipFile(true);
+    if (mod && key === 'v') action = pasteFile;
+    if (mod && key === 'z') action = undoDelete;
+    if (event.key === 'Delete' || event.key === 'Backspace') action = () => deleteEntry();
+    if (event.key === 'F2' && selectedTreePath) action = () => openRename(selectedTreePath);
+    if (event.key === 'Escape') action = () => setFileMenu(null);
+    if (action) {
+      event.preventDefault();
+      event.stopPropagation();
+      safe(action)();
+    }
+  }
   function startCreate(kind) {
+    setFileMenu(null);
     setSidebarTab('files');
     setFilter('');
     setCollapsed(
@@ -1983,16 +2086,7 @@ export default function App({ ctx = {} }) {
             <Button disabled={!active} onClick={openRename}>
               重命名文件
             </Button>
-            <Button
-              disabled={!active}
-              onClick={safe(async () => {
-                if (!window.confirm(`将 ${active} 移到恢复区？`)) return;
-                await saveAll();
-                await request('deleteFile', { id: project.id, path: active });
-                await reloadDocuments([], [active]);
-                await refresh();
-              })}
-            >
+            <Button disabled={!active} onClick={safe(() => deleteEntry(active))}>
               移到恢复区
             </Button>
           </div>
@@ -2145,6 +2239,73 @@ export default function App({ ctx = {} }) {
   }
   return (
     <div className={`il sidebar-${sidebarTab}`} data-theme={theme.id} style={themeVariables(theme)}>
+      {fileMenu && (
+        <>
+          <div
+            className="il-file-menu-mask"
+            onPointerDown={() => setFileMenu(null)}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              setFileMenu(null);
+            }}
+          />
+          <div
+            className="il-file-menu"
+            role="menu"
+            aria-label="文件操作"
+            style={{ left: fileMenu.x, top: fileMenu.y }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') setFileMenu(null);
+            }}
+          >
+            <button role="menuitem" onClick={() => startCreate('file')}>
+              新建文件
+            </button>
+            <button role="menuitem" onClick={() => startCreate('folder')}>
+              新建文件夹
+            </button>
+            <hr />
+            <button role="menuitem" disabled={!fileMenu.path} onClick={() => clipFile(false)}>
+              复制 <kbd>⌘/Ctrl C</kbd>
+            </button>
+            <button role="menuitem" disabled={!fileMenu.path} onClick={() => clipFile(true)}>
+              剪切 <kbd>⌘/Ctrl X</kbd>
+            </button>
+            <button
+              role="menuitem"
+              disabled={!fileClipboard || fileClipboard.id !== project?.id}
+              onClick={safe(pasteFile)}
+            >
+              粘贴 <kbd>⌘/Ctrl V</kbd>
+            </button>
+            <hr />
+            <button
+              role="menuitem"
+              disabled={!fileMenu.path}
+              onClick={() => {
+                openRename(fileMenu.path);
+                setFileMenu(null);
+              }}
+            >
+              重命名 <kbd>F2</kbd>
+            </button>
+            <button
+              role="menuitem"
+              disabled={!fileMenu.path}
+              onClick={safe(() => deleteEntry(fileMenu.path))}
+            >
+              移到恢复区 <kbd>Delete</kbd>
+            </button>
+            <button
+              role="menuitem"
+              disabled={!lastDeleted || lastDeleted.id !== project?.id}
+              onClick={safe(undoDelete)}
+            >
+              撤销删除 <kbd>⌘/Ctrl Z</kbd>
+            </button>
+          </div>
+        </>
+      )}
       {busy && <div className="il-progress" />}
       <header className="il-header">
         <div className="il-actions">
@@ -2265,6 +2426,10 @@ export default function App({ ctx = {} }) {
                 </div>
                 <div
                   className="il-tree"
+                  ref={treeRef}
+                  tabIndex={0}
+                  onKeyDown={treeKeys}
+                  onContextMenu={(event) => treeMenu(event)}
                   onClick={(event) => {
                     if (event.target === event.currentTarget) {
                       setSelectedTreePath('');
@@ -2298,19 +2463,12 @@ export default function App({ ctx = {} }) {
                     ) : (
                       <button
                         key={row.path}
-                        title={`${row.path} · 右键或 F2 重命名`}
+                        title={row.path}
                         onContextMenu={(event) => {
-                          event.preventDefault();
-                          openRename(row.path);
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === 'F2') {
-                            event.preventDefault();
-                            openRename(row.path);
-                          }
+                          treeMenu(event, row.path, row.folder);
                         }}
                         disabled={!!busy}
-                        className={`il-tree-row${row.path === selectedTreePath ? ' active' : ''}`}
+                        className={`il-tree-row${row.path === selectedTreePath ? ' active' : ''}${fileClipboard?.cut && fileClipboard.path === row.path ? ' cut' : ''}`}
                         aria-current={row.path === selectedTreePath ? 'true' : undefined}
                         style={{ paddingLeft: 8 + (row.path.split('/').length - 1) * 12 }}
                         onClick={safe(() => {

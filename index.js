@@ -43,6 +43,7 @@ import {
   sha256,
   snapshotPublished,
   trashProjectFile,
+  copyProjectEntry,
   writeProjectFile,
   writeProjectSettings,
   assertEditablePath,
@@ -888,6 +889,44 @@ export function apply(ctx, rawConfig = {}) {
         await mkdir(target);
         return { tree: await scanProject(record.path, record.mainFile) };
       }
+      case 'copyFile': {
+        const record = await loadProject(params.id);
+        const from = assertEditablePath(params.from);
+        const parent = params.parent ? assertEditablePath(params.parent) : '';
+        const name = basename(from);
+        const extension = (await stat(await safeTarget(record.path, from))).isDirectory()
+          ? ''
+          : extname(name);
+        const stem = extension ? name.slice(0, -extension.length) : name;
+        let to = parent ? parent + '/' + name : name;
+        for (let n = 1; await pathExists(await safeTarget(record.path, to)); n++) {
+          if (n > 1000) throw new Error('同名副本过多');
+          to = (parent ? parent + '/' : '') + stem + ' 副本' + (n === 1 ? '' : ' ' + n) + extension;
+        }
+        await copyProjectEntry(record.path, from, to);
+        return { from, to };
+      }
+      case 'restoreDeleted': {
+        const record = await loadProject(params.id);
+        const stored = cleanRelativePath(params.trashed);
+        if (!stored.includes('/') || !/^[a-zA-Z0-9-]+$/.test(stored.split('/')[0]))
+          throw new Error('Invalid recovery path');
+        const path = assertEditablePath(params.path);
+        const from = await safeTarget(record.path, '.inleaf/backups/' + stored);
+        const to = await safeTarget(record.path, path);
+        if (await pathExists(to)) throw new Error('原位置已存在同名文件，请先重命名');
+        await mkdir(dirname(to), { recursive: true });
+        await rename(from, to);
+        if (params.mainFile) {
+          const mainFile = cleanRelativePath(params.mainFile);
+          await resolveExistingInside(record.path, mainFile);
+          record.mainFile = mainFile;
+          const settings = await readProjectSettings(record.path);
+          await writeProjectSettings(record.path, { ...settings, mainFile });
+          await registry.upsert(record);
+        }
+        return { path };
+      }
       case 'renameFile': {
         const record = await loadProject(params.id);
         assertEditablePath(params.from);
@@ -914,9 +953,11 @@ export function apply(ctx, rawConfig = {}) {
       case 'deleteFile': {
         const record = await loadProject(params.id);
         const trashed = await trashProjectFile(record.path, params.path);
-        if (record.mainFile === params.path) {
+        if (record.mainFile === params.path || record.mainFile?.startsWith(params.path + '/')) {
           const scanned = await scanProject(record.path, undefined);
           record.mainFile = detectMainFile(scanned.files);
+          const settings = await readProjectSettings(record.path);
+          await writeProjectSettings(record.path, { ...settings, mainFile: record.mainFile });
           await registry.upsert(record);
         }
         return { trashed, tree: await scanProject(record.path, record.mainFile) };

@@ -2633,36 +2633,94 @@ html[data-platform='darwin'] .il-header {
   object-fit: contain;
 }
 
-.il-create-inline {
-  padding: 3px 8px;
+.il .il-create-inline {
+  padding-top: 0;
+  padding-bottom: 0;
+  padding-right: 8px;
+  font-size: 15px;
 }
-.il-create-inline .il-form-row {
+.il .il-create-inline .il-form-row {
+  height: 37px;
+  min-height: 37px;
   gap: 7px;
-  min-height: 32px;
+  margin: 0;
   color: var(--muted);
 }
-.il-create-name {
+.il .il-create-inline .il-create-name {
   flex: 1;
   width: 0;
   min-width: 0;
-  padding: 3px 6px;
+  height: 25px;
+  min-height: 0;
+  box-sizing: border-box;
+  padding: 1px 4px;
   border: 1px solid var(--accent);
-  border-radius: 3px;
+  border-radius: 2px;
   background: var(--editor);
   color: var(--ink);
-  font: inherit;
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 21px;
   outline: none;
 }
 .il-create-inline small {
   display: block;
   padding-left: 21px;
-  margin: 4px 0;
+  margin: 1px 0 3px;
   overflow-wrap: anywhere;
   font-size: 12px;
   color: var(--muted);
 }
 .il-create-inline .il-create-error {
   color: var(--error);
+}
+.il-tree-row.cut {
+  opacity: 0.5;
+}
+.il-file-menu-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 199;
+}
+.il-file-menu {
+  position: fixed;
+  z-index: 200;
+  width: 210px;
+  padding: 5px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 28px #0004;
+}
+.il-file-menu button {
+  width: 100%;
+  border: 0;
+  border-radius: 4px;
+  padding: 7px 9px;
+  background: transparent;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+}
+.il-file-menu button:hover:not(:disabled),
+.il-file-menu button:focus-visible {
+  background: var(--selection);
+}
+.il-file-menu button:disabled {
+  opacity: 0.4;
+}
+.il-file-menu kbd {
+  font-size: 10px;
+  color: var(--muted);
+}
+.il-file-menu hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 4px;
 }
 .il-file-preview {
   flex: 1;
