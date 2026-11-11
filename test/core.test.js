@@ -1,10 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, writeFile, symlink, rm, realpath } from 'node:fs/promises';
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  writeFile,
+  symlink,
+  rm,
+  realpath,
+  rename,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
 import { apply } from '../index.js';
+import { moveToSystemTrash } from '../lib/system-trash.js';
 import { diffLines, applyHunks } from '../lib/diff.js';
 import { createZip, readZip, publishExclusions } from '../lib/zip.js';
 import { mergeText } from '../lib/merge.js';
@@ -90,7 +100,19 @@ function scoped(allowed = new Set()) {
     },
   });
 }
-apply(scoped());
+const recycled = [];
+apply(
+  scoped(),
+  {},
+  {
+    trash: async ([path], options) => {
+      assert.equal(options.glob, false);
+      const target = join(temporary, 'system-trash-' + recycled.length);
+      await rename(path, target);
+      recycled.push(target);
+    },
+  },
+);
 async function api(action, params = {}, origin) {
   const request = Readable.from([Buffer.from(JSON.stringify({ action, params }))]);
   request.headers = { host: 'localhost', ...(origin ? { origin } : {}) };
@@ -315,7 +337,7 @@ test('empty folders persist and folder renames preserve nested main files and me
     assert.ok(file.url.startsWith('/plugins/dsh-inleaf/raw?'));
   }
 });
-test('explorer copies binary files and folders, preserves originals and can undo folder deletion', async () => {
+test('explorer preserves copies and sends folder deletions to the system trash adapter', async () => {
   const folderRoot = join(temporary, 'file-operations');
   await mkdir(folderRoot);
   const { id } = (await action('open', { path: folderRoot })).project;
@@ -334,22 +356,17 @@ test('explorer copies binary files and folders, preserves originals and can undo
   await assert.rejects(action('copyFile', { id, from: 'figures', parent: '../outside' }));
   await action('renameFile', { id, from: 'figures', to: 'moved' });
   assert.equal((await action('refresh', { id })).project.mainFile, 'moved/main.tex');
-  const removed = await action('deleteFile', { id, path: 'moved' });
-  assert.ok(!(await action('refresh', { id })).tree.directories.includes('moved'));
-  await action('restoreDeleted', {
-    id,
-    path: 'moved',
-    trashed: removed.trashed,
-    mainFile: 'moved/main.tex',
-  });
-  assert.deepEqual(await readFile(join(folderRoot, 'moved', 'plot.png')), bytes);
-  assert.equal((await action('refresh', { id })).project.mainFile, 'moved/main.tex');
-  const deletedFile = await action('deleteFile', { id, path: 'moved/plot.png' });
-  await writeFile(join(folderRoot, 'moved', 'plot.png'), 'new');
   await assert.rejects(
-    action('restoreDeleted', { id, path: 'moved/plot.png', trashed: deletedFile.trashed }),
+    moveToSystemTrash(folderRoot, 'moved/plot.png', async () => {
+      throw new Error('trash unavailable');
+    }),
   );
-  assert.equal(await readFile(join(folderRoot, 'moved', 'plot.png'), 'utf8'), 'new');
+  assert.deepEqual(await readFile(join(folderRoot, 'moved', 'plot.png')), bytes);
+  const removed = await action('deleteFile', { id, path: 'moved' });
+  assert.equal(removed.systemTrash, true);
+  assert.ok(!(await action('refresh', { id })).tree.directories.includes('moved'));
+  assert.deepEqual(await readFile(join(recycled.at(-1), 'plot.png')), bytes);
+  assert.equal((await action('file', { id, path: 'figures 副本/main.tex' })).text, 'source');
 });
 test('comments persist anchors and replies and reject stale concurrent updates', async () => {
   const first = await action('commentUpdate', {

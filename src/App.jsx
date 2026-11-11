@@ -210,7 +210,10 @@ export default function App({ ctx = {} }) {
   const [selectedTreePath, setSelectedTreePath] = useState('');
   const [fileMenu, setFileMenu] = useState(null);
   const [fileClipboard, setFileClipboard] = useState(null);
-  const [lastDeleted, setLastDeleted] = useState(null);
+  const trashLabel =
+    typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
+      ? '移到废纸篓'
+      : '移到回收站';
   const creationLock = useRef(false);
   const treeRef = useRef(null);
   const [renameFrom, setRenameFrom] = useState('');
@@ -980,16 +983,7 @@ export default function App({ ctx = {} }) {
     setFileMenu(null);
     if (!path || busy) return;
     await saveAll();
-    const result = await request('deleteFile', { id: project.id, path });
-    setLastDeleted({
-      id: project.id,
-      path,
-      trashed: result.trashed,
-      mainFile:
-        project.mainFile === path || project.mainFile?.startsWith(path + '/')
-          ? project.mainFile
-          : undefined,
-    });
+    await request('deleteFile', { id: project.id, path });
     const deleted = Object.keys(latest.current.documents).filter(
       (name) => name === path || name.startsWith(path + '/'),
     );
@@ -998,14 +992,7 @@ export default function App({ ctx = {} }) {
     setSelectedFolder(path.split('/').slice(0, -1).join('/'));
     await refresh();
     treeRef.current?.focus();
-    notify('已移到恢复区，可撤销删除');
-  }
-  async function undoDelete() {
-    setFileMenu(null);
-    if (!lastDeleted || lastDeleted.id !== project.id) return;
-    await request('restoreDeleted', lastDeleted);
-    setLastDeleted(null);
-    await refresh();
+    notify(`${trashLabel}成功，可在系统废纸篓/回收站中恢复`);
   }
   function treeKeys(event) {
     if (event.target.closest('input,textarea,[contenteditable="true"]')) return;
@@ -1015,7 +1002,6 @@ export default function App({ ctx = {} }) {
     if (mod && key === 'c') action = () => clipFile(false);
     if (mod && key === 'x') action = () => clipFile(true);
     if (mod && key === 'v') action = pasteFile;
-    if (mod && key === 'z') action = undoDelete;
     if (event.key === 'Delete' || event.key === 'Backspace') action = () => deleteEntry();
     if (event.key === 'F2' && selectedTreePath) action = () => openRename(selectedTreePath);
     if (event.key === 'Escape') action = () => setFileMenu(null);
@@ -2087,7 +2073,7 @@ export default function App({ ctx = {} }) {
               重命名文件
             </Button>
             <Button disabled={!active} onClick={safe(() => deleteEntry(active))}>
-              移到恢复区
+              {trashLabel}
             </Button>
           </div>
         </>
@@ -2294,14 +2280,7 @@ export default function App({ ctx = {} }) {
               disabled={!fileMenu.path}
               onClick={safe(() => deleteEntry(fileMenu.path))}
             >
-              移到恢复区 <kbd>Delete</kbd>
-            </button>
-            <button
-              role="menuitem"
-              disabled={!lastDeleted || lastDeleted.id !== project?.id}
-              onClick={safe(undoDelete)}
-            >
-              撤销删除 <kbd>⌘/Ctrl Z</kbd>
+              {trashLabel} <kbd>Delete</kbd>
             </button>
           </div>
         </>

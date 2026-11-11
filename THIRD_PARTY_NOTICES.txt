@@ -591,3 +591,8 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+System trash integration uses trash 10.1.1 (MIT), by Sindre Sorhus.
+Its native helpers and runtime dependencies are distributed in node_modules;
+see their bundled license files for the corresponding notices.
+Source: https://github.com/sindresorhus/trash

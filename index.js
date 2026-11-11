@@ -1,3 +1,4 @@
+import { moveToSystemTrash } from './lib/system-trash.js';
 import { verifyCitation } from './lib/citations.js';
 import { createOverleafBridge } from './lib/overleaf.js';
 import { projectName, projectZipName, nameFromZip } from './lib/names.js';
@@ -42,7 +43,6 @@ import {
   scanProject,
   sha256,
   snapshotPublished,
-  trashProjectFile,
   copyProjectEntry,
   writeProjectFile,
   writeProjectSettings,
@@ -151,7 +151,7 @@ function formatDiagnostics(result) {
   return lines.join('\n');
 }
 
-export function apply(ctx, rawConfig = {}) {
+export function apply(ctx, rawConfig = {}, dependencies = {}) {
   const config = { ...DEFAULT_CONFIG, ...rawConfig };
   const registry = new ProjectRegistry();
   const proposals = new ProposalStore();
@@ -952,7 +952,7 @@ export function apply(ctx, rawConfig = {}) {
       }
       case 'deleteFile': {
         const record = await loadProject(params.id);
-        const trashed = await trashProjectFile(record.path, params.path);
+        await moveToSystemTrash(record.path, params.path, dependencies.trash);
         if (record.mainFile === params.path || record.mainFile?.startsWith(params.path + '/')) {
           const scanned = await scanProject(record.path, undefined);
           record.mainFile = detectMainFile(scanned.files);
@@ -960,7 +960,7 @@ export function apply(ctx, rawConfig = {}) {
           await writeProjectSettings(record.path, { ...settings, mainFile: record.mainFile });
           await registry.upsert(record);
         }
-        return { trashed, tree: await scanProject(record.path, record.mainFile) };
+        return { systemTrash: true, tree: await scanProject(record.path, record.mainFile) };
       }
       case 'settings': {
         const record = await loadProject(params.id);
