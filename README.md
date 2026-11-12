@@ -91,7 +91,7 @@ npm start                              # http://127.0.0.1:3210
 
 ## ChatGPT 本地版
 
-另提供 [ChatGPT 本地工作台](chatgpt/README.md)。运行 `npm run chatgpt:web -- /absolute/paper-folder`，打开本机地址，即可在左侧直接聊天、选择模型、编译排错和提出 Diff；通过官方 Codex App Server 使用本机已登录的账号能力，无需每次到客户端选择插件。每篇论文对应一个本地文件夹和 Codex 项目，聊天默认保存在该目录的 `.inleaf/conversations/`；客户端项目中的会话可同步历史到网页。修改仍在工作台确认。
+另提供 [ChatGPT 本地工作台](chatgpt/README.md)。运行 `npm run chatgpt:web -- /absolute/paper-folder`，打开本机地址，即可在左侧直接聊天、选择模型、编译排错和提出 Diff；通过官方 Codex App Server 使用本机已登录的账号能力，无需每次到客户端选择插件。聊天可指定独立工作目录，记录默认留在 Codex 数据目录。网页可读取历史，但客户端左栏归组目前仍需在客户端确认，不能仅靠 App Server projectId 自动完成。修改仍在工作台确认。
 
 需要支持 App Server 的 Codex CLI 或 ChatGPT 桌面客户端；普通网页聊天不能启动本机进程。喜欢在客户端聊天中使用的用户，也可选择 `npm run chatgpt:install -- /absolute/paper-folder` 安装本地插件。此版本未上架公开商店。
 

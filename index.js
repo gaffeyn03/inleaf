@@ -69,7 +69,7 @@ const ZIP_PATH = '/plugins/dsh-inleaf/zip';
 const RAW_PATH = '/plugins/dsh-inleaf/raw';
 const runFile = promisify(execFile);
 const ASSET_DIR = fileURLToPath(new URL('./web/', import.meta.url));
-const VERSION = '0.8.1';
+const VERSION = '0.8.2';
 
 const DEFAULT_CONFIG = {
   compileTimeoutMs: 180_000,
@@ -1256,6 +1256,10 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
         const record = await loadProject(params.id);
         if (workspaceRegistry?.create) await workspaceRegistry.create(record.path).catch(() => {});
         return agentChat.ensure(record, params);
+      }
+      case 'chatWorkspace': {
+        if (!dependencies.chat) throw new Error('请在 ChatGPT 网页版中设置');
+        return dependencies.chat.workspace(await loadProject(params.id), params);
       }
       case 'chatState': {
         const record = await loadProject(params.id);

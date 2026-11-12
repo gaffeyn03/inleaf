@@ -1,6 +1,6 @@
 {
   "name": "dsh-inleaf",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "private": true,
   "description": "本地 LaTeX 工作台，支持编译预览、AI 修改、公式渲染与有来源证据的文献核验。",
   "type": "module",

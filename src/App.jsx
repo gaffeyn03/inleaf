@@ -132,6 +132,7 @@ export default function App({ ctx = {} }) {
   const [chatError, setChatError] = useState('');
   const [chatInput, setChatInput] = useState('');
   const [chatHistory, setChatHistory] = useState([]);
+  const [chatWorkspace, setChatWorkspace] = useState('');
   const [chatFolder, setChatFolder] = useState('');
   const [conversationId, setConversationId] = useState('');
   const [sidebarWidth, setSidebarWidth] = useState(() => {
@@ -252,6 +253,7 @@ export default function App({ ctx = {} }) {
           setChatMessages(result.messages || []);
           setChatHistory(result.conversations || []);
           setChatFolder(result.chatFolder || '');
+          setChatWorkspace(result.workspacePath || '');
           setConversationId(result.conversationId || '');
           setChatRunning(!!result.running);
           setChatError(result.error || '');
@@ -1318,6 +1320,41 @@ export default function App({ ctx = {} }) {
                 </option>
               ))}
             </select>
+            <details className="il-workspace-choice">
+              <summary>聊天工作目录</summary>
+              <input
+                aria-label="聊天工作目录"
+                defaultValue={chatWorkspace}
+                key={chatWorkspace}
+                placeholder="粘贴本地文件夹路径"
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter')
+                    safe(async () => {
+                      const r = await request('chatWorkspace', {
+                        id: project.id,
+                        path: event.currentTarget.value,
+                      });
+                      setChatWorkspace(r.workspacePath);
+                      notify('已设置聊天工作目录');
+                    })();
+                }}
+              />
+              <small>输入路径后按 Enter，下一轮会话使用该目录</small>
+              <button
+                type="button"
+                disabled={chatRunning}
+                onClick={safe(async () => {
+                  await request('chatWorkspace', {
+                    id: project.id,
+                    path: chatWorkspace,
+                    open: true,
+                  });
+                  notify('已请求在 Codex 中打开；请在客户端确认项目归属');
+                })}
+              >
+                在 Codex 中打开工作目录
+              </button>
+            </details>
             {chatFolder && (
               <div className="il-chat-folder" title={chatFolder}>
                 会话目录 · {chatFolder}

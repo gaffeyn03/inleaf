@@ -107,7 +107,6 @@ test('web chat streams, scopes tools, interrupts and resumes persisted paper his
     );
     const start = h.calls.find((call) => call.method === 'thread/start').params;
     assert.equal(start.sandbox, 'read-only');
-    assert.equal(start.projectId, 'native-project');
     assert.equal(start.cwd, project.path);
     assert.equal(start.config.mcp_servers.unrelated.enabled, false);
     assert.equal(start.config.mcp_servers['paper.mcp'].enabled, false);
@@ -161,7 +160,14 @@ test('web chat streams, scopes tools, interrupts and resumes persisted paper his
     assert.equal((await h.chat.state(project)).messages.at(-1).text, '已读取论文。');
     await h.chat.dispose();
     const saved = JSON.parse(await readFile(join(root, '.inleaf/chatgpt-chat.json'), 'utf8'));
-    assert.equal(saved.messages.at(-1).text, '已读取论文。');
+    assert.equal(saved.messages, undefined);
+    const archive = JSON.parse(
+      await readFile(
+        join(root, '.inleaf/conversations', project.id, saved.conversationId + '.json'),
+        'utf8',
+      ),
+    );
+    assert.equal(archive.messages.at(-1).text, '已读取论文。');
     // A new chat preserves the previous session and can switch back to its full history.
 
     const resumed = harness(project);
@@ -215,7 +221,7 @@ test('native client project sessions are exported and can be selected without re
   h.rpc.request = async (method, params) => {
     if (method === 'thread/list') {
       if (params.projectId === null) return { data: [], nextCursor: null };
-      assert.equal(params.projectId, 'native-project');
+      assert.equal(params.cwd, project.path);
       return { data: [{ id: 'native-client-thread', cwd: root, updatedAt: 1 }], nextCursor: null };
     }
     if (method === 'thread/turns/list')
@@ -243,7 +249,6 @@ test('native client project sessions are exported and can be selected without re
     assert.ok(imported);
     const selected = await h.chat.ensure(project, { conversationId: imported.id });
     assert.equal(selected.messages.at(-1).text, 'Client history');
-    assert.equal(selected.nativeProjectId, 'native-project');
   } finally {
     await h.chat.dispose();
     await rm(root, { recursive: true, force: true });
