@@ -15,6 +15,10 @@ function harness(project, { sandbox = 'readOnly', login = true } = {}) {
     async request(method, params) {
       calls.push({ method, params });
       if (method === 'initialize') return {};
+      if (method === 'project/list') return { data: [], nextCursor: null };
+      if (method === 'project/create') return { project: { id: 'native-project' } };
+      if (method === 'thread/list') return { data: [], nextCursor: null };
+      if (method === 'thread/metadata/update') return {};
       if (method === 'account/read')
         return { account: login ? { type: 'chatgpt' } : null, requiresOpenaiAuth: true };
       if (method === 'config/read')
@@ -62,6 +66,7 @@ function harness(project, { sandbox = 'readOnly', login = true } = {}) {
     },
   };
   const chat = createCodexChat({
+    chatHome: join(project.path, '.inleaf/conversations'),
     getTool: () => ({
       parameters: {
         type: 'object',
@@ -82,6 +87,7 @@ function harness(project, { sandbox = 'readOnly', login = true } = {}) {
     chat,
     calls,
     executed,
+    rpc,
     event: (...args) => hooks.onEvent(...args),
     invoke: (...args) => hooks.onRequest(...args),
   };
@@ -101,6 +107,8 @@ test('web chat streams, scopes tools, interrupts and resumes persisted paper his
     );
     const start = h.calls.find((call) => call.method === 'thread/start').params;
     assert.equal(start.sandbox, 'read-only');
+    assert.equal(start.projectId, 'native-project');
+    assert.equal(start.cwd, project.path);
     assert.equal(start.config.mcp_servers.unrelated.enabled, false);
     assert.equal(start.config.mcp_servers['paper.mcp'].enabled, false);
     assert.equal(start.config.mcp_servers.unrelated.env, undefined);
@@ -129,6 +137,11 @@ test('web chat streams, scopes tools, interrupts and resumes persisted paper his
       h.invoke('item/fileChange/requestApproval', { threadId: 'paper-thread' }),
       /不批准/,
     );
+    for (let i = 0; i < 210; i++)
+      h.event('item/completed', {
+        threadId: 'paper-thread',
+        item: { id: 'history-' + i, type: 'agentMessage', text: 'Historical message ' + i },
+      });
     h.event('item/agentMessage/delta', {
       threadId: 'paper-thread',
       itemId: 'reply',
@@ -141,12 +154,19 @@ test('web chat streams, scopes tools, interrupts and resumes persisted paper his
     });
     await h.chat.cancel(project);
     assert.equal((await h.chat.state(project)).running, false);
+    const previous = (await h.chat.state(project)).conversationId;
+    await h.chat.ensure(project, { fresh: true });
+    assert.equal((await h.chat.state(project)).messages.length, 0);
+    await h.chat.ensure(project, { conversationId: previous });
+    assert.equal((await h.chat.state(project)).messages.at(-1).text, '已读取论文。');
     await h.chat.dispose();
     const saved = JSON.parse(await readFile(join(root, '.inleaf/chatgpt-chat.json'), 'utf8'));
     assert.equal(saved.messages.at(-1).text, '已读取论文。');
+    // A new chat preserves the previous session and can switch back to its full history.
+
     const resumed = harness(project);
     try {
-      assert.equal((await resumed.chat.state(project)).messages.length, 2);
+      assert.equal((await resumed.chat.state(project)).messages.length, 212);
       await resumed.chat.send(project, { instruction: 'Continue' });
       assert.ok(resumed.calls.some((call) => call.method === 'thread/resume'));
       assert.ok(!resumed.calls.some((call) => call.method === 'thread/start'));
@@ -181,6 +201,49 @@ test('web chat rejects missing login, unsafe host permissions, unsupported effor
   const h = harness(project);
   try {
     await assert.rejects(h.chat.state(project), /[Ss]ymbolic/);
+  } finally {
+    await h.chat.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('native client project sessions are exported and can be selected without replacing the active archive', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'inleaf-native-history-'));
+  const project = { id: 'native', path: root };
+  const h = harness(project);
+  const original = h.rpc.request;
+  h.rpc.request = async (method, params) => {
+    if (method === 'thread/list') {
+      if (params.projectId === null) return { data: [], nextCursor: null };
+      assert.equal(params.projectId, 'native-project');
+      return { data: [{ id: 'native-client-thread', cwd: root, updatedAt: 1 }], nextCursor: null };
+    }
+    if (method === 'thread/turns/list')
+      return {
+        data: [
+          {
+            items: [
+              {
+                id: 'user',
+                type: 'userMessage',
+                content: [{ type: 'text', text: 'Client question' }],
+              },
+              { id: 'answer', type: 'agentMessage', text: 'Client history' },
+            ],
+          },
+        ],
+        nextCursor: null,
+      };
+    return original(method, params);
+  };
+  try {
+    const state = await h.chat.state(project);
+    assert.equal(state.messages.length, 0);
+    const imported = state.conversations.find((c) => c.threadId === 'native-client-thread');
+    assert.ok(imported);
+    const selected = await h.chat.ensure(project, { conversationId: imported.id });
+    assert.equal(selected.messages.at(-1).text, 'Client history');
+    assert.equal(selected.nativeProjectId, 'native-project');
   } finally {
     await h.chat.dispose();
     await rm(root, { recursive: true, force: true });

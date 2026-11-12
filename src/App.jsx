@@ -131,6 +131,17 @@ export default function App({ ctx = {} }) {
   const [chatRunning, setChatRunning] = useState(false);
   const [chatError, setChatError] = useState('');
   const [chatInput, setChatInput] = useState('');
+  const [chatHistory, setChatHistory] = useState([]);
+  const [chatFolder, setChatFolder] = useState('');
+  const [conversationId, setConversationId] = useState('');
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    try {
+      const n = Number(localStorage.getItem('inleaf.sidebarWidth'));
+      return n >= 220 && n <= 640 ? n : 288;
+    } catch {
+      return 288;
+    }
+  });
   const [chatModels, setChatModels] = useState([]);
   const [chatModel, setChatModel] = useState('');
   const [chatEffort, setChatEffort] = useState('');
@@ -239,6 +250,9 @@ export default function App({ ctx = {} }) {
         .then((result) => {
           if (!alive) return;
           setChatMessages(result.messages || []);
+          setChatHistory(result.conversations || []);
+          setChatFolder(result.chatFolder || '');
+          setConversationId(result.conversationId || '');
           setChatRunning(!!result.running);
           setChatError(result.error || '');
           if (result.models) {
@@ -385,6 +399,9 @@ export default function App({ ctx = {} }) {
     setChatRunning(false);
     setChatError('');
     setChatInput('');
+    setChatHistory([]);
+    setChatFolder('');
+    setConversationId('');
     setChatModels([]);
     setChatModel('');
     setChatEffort('');
@@ -722,6 +739,37 @@ export default function App({ ctx = {} }) {
     } catch (error) {
       setChatError(error.message);
     }
+  }
+  function resizeSidebar(event) {
+    event.preventDefault();
+    const handle = event.currentTarget;
+    const start = event.clientX,
+      width = sidebarWidth;
+    handle.setPointerCapture(event.pointerId);
+    const move = (e) => {
+      const next = Math.round(
+        Math.max(220, Math.min(640, window.innerWidth * 0.55, width + e.clientX - start)),
+      );
+      setSidebarWidth(next);
+      try {
+        localStorage.setItem('inleaf.sidebarWidth', String(next));
+      } catch {}
+    };
+    const stop = () => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', stop);
+      handle.removeEventListener('pointercancel', stop);
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', stop);
+    handle.addEventListener('pointercancel', stop);
+  }
+  async function switchChat(id) {
+    const result = await request('chatSession', { id: project.id, conversationId: id });
+    setChatMessages(result.messages || []);
+    setConversationId(result.conversationId);
+    setChatModel(result.model || '');
+    setChatError(result.error || '');
   }
   async function newChat() {
     if (!project || busy || chatRunning) return;
@@ -1252,6 +1300,30 @@ export default function App({ ctx = {} }) {
           <p className="il-model-error" role="status">
             DSH Agent 服务不可用，请确认在 DSH 内打开 inleaf。
           </p>
+        )}
+        {capabilities.assistant === 'chatgpt' && (
+          <div className="il-chat-history">
+            <select
+              aria-label="会话历史"
+              value={conversationId}
+              disabled={chatRunning}
+              onChange={(event) => safe(() => switchChat(event.target.value))()}
+            >
+              {!chatHistory.some((item) => item.id === conversationId) && (
+                <option value={conversationId}>新对话</option>
+              )}
+              {chatHistory.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.title}
+                </option>
+              ))}
+            </select>
+            {chatFolder && (
+              <div className="il-chat-folder" title={chatFolder}>
+                会话目录 · {chatFolder}
+              </div>
+            )}
+          </div>
         )}
         <div
           className="il-chat-scroll"
@@ -2419,7 +2491,7 @@ export default function App({ ctx = {} }) {
       </header>
       {project ? (
         <div className="il-workspace">
-          <aside className="il-explorer">
+          <aside className="il-explorer" style={{ width: sidebarWidth }}>
             <div className="il-sidebar-tabs" role="tablist" aria-label="项目侧栏">
               <button
                 role="tab"
@@ -2608,6 +2680,29 @@ export default function App({ ctx = {} }) {
               renderAI()
             )}
           </aside>
+          <div
+            className="il-sidebar-resizer"
+            role="separator"
+            aria-label="调整侧栏宽度"
+            aria-orientation="vertical"
+            aria-valuemin={220}
+            aria-valuemax={640}
+            aria-valuenow={sidebarWidth}
+            tabIndex={0}
+            onPointerDown={resizeSidebar}
+            onKeyDown={(event) => {
+              if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+              event.preventDefault();
+              const next = Math.max(
+                220,
+                Math.min(640, sidebarWidth + (event.key === 'ArrowRight' ? 20 : -20)),
+              );
+              setSidebarWidth(next);
+              try {
+                localStorage.setItem('inleaf.sidebarWidth', String(next));
+              } catch {}
+            }}
+          />
           <section className="il-writing">
             <div className={`il-panes mobile-${mobile}`} ref={paneRef}>
               <section className="il-source" style={{ width: `${ratio * 100}%` }}>

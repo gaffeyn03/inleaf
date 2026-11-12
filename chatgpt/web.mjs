@@ -1,5 +1,11 @@
 import { realpath } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { startStandalone } from '../standalone.js';
+const folderFlag = process.argv.indexOf('--chat-folder');
+if (folderFlag !== -1) {
+  if (!process.argv[folderFlag + 1]) throw new Error('--chat-folder 需要目录');
+  process.env.INLEAF_CHAT_HOME = resolve(process.argv[folderFlag + 1]);
+}
 const path = process.argv[2] || process.env.INLEAF_PROJECT;
 if (!path) throw new Error('用法：npm run chatgpt:web -- /absolute/path/to/paper');
 let nativeTool;

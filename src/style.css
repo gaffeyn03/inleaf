@@ -2905,3 +2905,40 @@ html[data-platform='darwin'] .il-header {
   font-size: 12px;
   padding: 3px;
 }
+
+.il-sidebar-resizer {
+  width: 5px;
+  flex: none;
+  cursor: col-resize;
+  touch-action: none;
+  background: var(--line);
+}
+.il-sidebar-resizer:hover,
+.il-sidebar-resizer:focus-visible {
+  background: var(--accent);
+}
+.il-chat-history {
+  padding: 0 12px 10px;
+}
+.il-chat-history select {
+  width: 100%;
+  font: inherit;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px;
+}
+.il-chat-folder {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 6px;
+}
+@media (max-width: 760px) {
+  .il-sidebar-resizer {
+    display: none;
+  }
+}
