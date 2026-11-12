@@ -128,8 +128,6 @@ export default function App({ ctx = {} }) {
   const [sidebarTab, setSidebarTab] = useState('files');
   const [toolTab, setToolTab] = useState('info');
   const [chatMessages, setChatMessages] = useState([]);
-  const [contextScope, setContextScope] = useState('auto');
-  const [contextFiles, setContextFiles] = useState([]);
   const [chatRunning, setChatRunning] = useState(false);
   const [chatError, setChatError] = useState('');
   const [chatInput, setChatInput] = useState('');
@@ -435,8 +433,6 @@ export default function App({ ctx = {} }) {
     setBuild(null);
     observedBuild.current = payload.settings?.lastCompile?.at || 0;
     setSelection(null);
-    setContextScope('auto');
-    setContextFiles([]);
     setProposals([]);
     setChatMessages([]);
     setChatRunning(false);
@@ -788,12 +784,8 @@ export default function App({ ctx = {} }) {
                 },
               }
             : {}),
-        scope: contextScope === 'auto' ? (selection?.text ? 'selection' : 'file') : contextScope,
-        files: contextScope === 'files' ? contextFiles : undefined,
-        selection:
-          (contextScope === 'selection' || contextScope === 'auto') && selection?.text
-            ? selection
-            : undefined,
+        scope: 'project',
+        selection: selection?.text ? selection : undefined,
       });
       setChatRunning(!!result?.running);
     } catch (error) {
@@ -1496,22 +1488,6 @@ export default function App({ ctx = {} }) {
                 </select>
               )}
             </div>
-            <select
-              className="il-context-picker"
-              aria-label="上下文范围"
-              value={contextScope}
-              disabled={chatRunning}
-              onChange={(event) => {
-                if (event.target.value === 'files') setModal('chatContext');
-                else setContextScope(event.target.value);
-              }}
-            >
-              <option value="auto">{selection?.text ? '选区' : '当前文件'}</option>
-              <option value="project">整个项目</option>
-              <option value="files">
-                {contextScope === 'files' ? `${contextFiles.length} 个文件` : '指定文件…'}
-              </option>
-            </select>
             {chatRunning ? (
               <button type="button" className="il-btn" onClick={cancelChat}>
                 停止
@@ -1789,45 +1765,9 @@ export default function App({ ctx = {} }) {
       conflict: '处理外部修改',
       help: '写作快捷键',
       math: '公式',
-      chatContext: '选择对话上下文',
     };
     let body, footer;
-    if (modal === 'chatContext') {
-      body = (
-        <div className="il-context-files">
-          {tree
-            .filter((file) => /\.(tex|ltx|bib|sty|cls|txt|md)$/i.test(file.path))
-            .map((file) => (
-              <label key={file.path}>
-                <input
-                  type="checkbox"
-                  checked={contextFiles.includes(file.path)}
-                  onChange={(event) =>
-                    setContextFiles((prior) =>
-                      event.target.checked
-                        ? [...prior, file.path]
-                        : prior.filter((path) => path !== file.path),
-                    )
-                  }
-                />
-                {file.path}
-              </label>
-            ))}
-        </div>
-      );
-      footer = (
-        <Button
-          primary
-          disabled={!contextFiles.length || contextFiles.length > 30}
-          onClick={() => {
-            setContextScope('files');
-            setModal('');
-          }}
-        >
-          使用这些文件
-        </Button>
-      );
-    } else if (modal === 'math') {
+    if (modal === 'math') {
       body = (
         <MathPanel
           text={doc?.text || ''}

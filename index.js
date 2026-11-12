@@ -1512,6 +1512,7 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
         id: randomUUID(),
         projectId: project.id,
         source: 'agent',
+        agentId: exec?.agent?.id || null,
         createdAt: Date.now(),
         model: 'agent',
         message: args.summary ?? `Proposed an edit to ${file.path}.`,

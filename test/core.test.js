@@ -635,6 +635,26 @@ test('selecting a proposal hunk never applies omitted files and retains remainin
   assert.equal(await readFile(join(root, 'main.tex'), 'utf8'), 'A\n' + 'same\n'.repeat(10) + 'z\n');
   assert.equal(tool.parameters.properties.action.enum.includes('applyProposal'), false);
 });
+test('an Agent correction replaces its older pending file proposal without deleting other chats', () => {
+  const store = new ProposalStore();
+  const file = { path: 'main.tex', baseHash: 'original' };
+  const draft = (id, agentId, baseHash = 'original') => ({
+    id,
+    agentId,
+    projectId: 'paper',
+    source: 'agent',
+    createdAt: Date.now(),
+    files: [{ ...file, baseHash }],
+  });
+  store.add(draft('old', 'writer'));
+  store.add(draft('other-chat', 'another-writer'));
+  store.add(draft('other-base', 'writer', 'older-disk-version'));
+  store.add(draft('corrected', 'writer'));
+  assert.equal(store.get('old'), undefined);
+  assert.ok(store.get('corrected'));
+  assert.ok(store.get('other-chat'));
+  assert.ok(store.get('other-base'));
+});
 test('actual local compiler produces PDF and diagnostics', async (t) => {
   const tools = await detectToolchain(true);
   if (!tools.pdflatex || !tools.synctex) {
