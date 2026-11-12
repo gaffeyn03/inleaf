@@ -16,6 +16,15 @@ const packed = JSON.parse(
   }),
 );
 const archive = packed[0].filename;
+const files = new Set(packed[0].files.map((file) => file.path));
+if (files.has('chatgpt/mcp.json')) throw new Error('发布包不能包含本机 MCP/项目配置');
+for (const required of [
+  '.agents/plugins/marketplace.json',
+  'chatgpt/web.mjs',
+  'lib/codex-chat.js',
+  'web/app.js',
+])
+  if (!files.has(required)) throw new Error('发布包缺少 ' + required);
 const digest = createHash('sha256')
   .update(await readFile(join(out, archive)))
   .digest('hex');

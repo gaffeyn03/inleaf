@@ -131,6 +131,9 @@ export default function App({ ctx = {} }) {
   const [chatRunning, setChatRunning] = useState(false);
   const [chatError, setChatError] = useState('');
   const [chatInput, setChatInput] = useState('');
+  const [chatModels, setChatModels] = useState([]);
+  const [chatModel, setChatModel] = useState('');
+  const [chatEffort, setChatEffort] = useState('');
   const [mobile, setMobile] = useState('source');
   const [ratio, setRatio] = useState(0.5);
   const [build, setBuild] = useState(null);
@@ -158,6 +161,7 @@ export default function App({ ctx = {} }) {
       ? '移到废纸篓'
       : '移到回收站';
   const creationLock = useRef(false);
+  const deletionLock = useRef(false);
   const treeRef = useRef(null);
   const [renameFrom, setRenameFrom] = useState('');
   const [renameIsFolder, setRenameIsFolder] = useState(false);
@@ -202,6 +206,9 @@ export default function App({ ctx = {} }) {
   const editorRef = useRef(null);
   const paneRef = useRef(null);
   const fileInput = useRef(null);
+  const addFileInput = useRef(null);
+  const addFolderInput = useRef(null);
+  const addParent = useRef('');
   const chatEnd = useRef(null);
   const timer = useRef(null);
   const doc = documents[active];
@@ -233,7 +240,18 @@ export default function App({ ctx = {} }) {
           if (!alive) return;
           setChatMessages(result.messages || []);
           setChatRunning(!!result.running);
-          setChatError('');
+          setChatError(result.error || '');
+          if (result.models) {
+            setChatModels(result.models);
+            setChatModel(
+              (prior) =>
+                prior ||
+                result.model ||
+                result.models.find((model) => model.isDefault)?.id ||
+                result.models[0]?.id ||
+                '',
+            );
+          }
         })
         .catch((error) => {
           if (alive) setChatError(error.message);
@@ -367,6 +385,9 @@ export default function App({ ctx = {} }) {
     setChatRunning(false);
     setChatError('');
     setChatInput('');
+    setChatModels([]);
+    setChatModel('');
+    setChatEffort('');
     setFilter('');
     setSymbols({ headings: [], citations: [], labels: [] });
     setCapabilities(payload.capabilities || { engines: [] });
@@ -530,7 +551,6 @@ export default function App({ ctx = {} }) {
       setBuild((prior) => ({ ...result, pdfUrl: result.ok ? result.pdfUrl : prior?.pdfUrl }));
       if (!automatic || !result.ok) setMode('pdf');
       setLogsOpen(!result.ok);
-      setRepairReply(null);
       if (result.ok) {
         if (!automatic)
           notify(`编译完成 · ${result.engine} · ${(result.durationMs / 1000).toFixed(1)}s`);
@@ -681,11 +701,15 @@ export default function App({ ctx = {} }) {
         id: project.id,
         path: active || project.mainFile,
         instruction: text,
+        ...(capabilities.assistant === 'chatgpt'
+          ? { model: chatModel || undefined, effort: chatEffort || undefined }
+          : {}),
         selection: selection?.text ? selection : undefined,
       });
       setChatRunning(!!result?.running);
     } catch (error) {
       setChatError(error.message);
+      setChatInput((value) => value || text);
       setChatRunning(false);
     }
   }
@@ -979,9 +1003,9 @@ export default function App({ ctx = {} }) {
       path,
     });
   }
-  function clipFile(cut) {
-    if (!selectedTreePath) return;
-    setFileClipboard({ id: project.id, path: selectedTreePath, cut });
+  function clipFile(cut, path = selectedTreePath) {
+    if (!path) return;
+    setFileClipboard({ id: project.id, path, cut });
     setFileMenu(null);
   }
   async function pasteFile() {
@@ -1016,34 +1040,102 @@ export default function App({ ctx = {} }) {
   }
   async function deleteEntry(path = selectedTreePath) {
     setFileMenu(null);
-    if (!path || busy) return;
-    await saveAll();
-    await request('deleteFile', { id: project.id, path });
-    const deleted = Object.keys(latest.current.documents).filter(
-      (name) => name === path || name.startsWith(path + '/'),
-    );
-    await reloadDocuments([], deleted);
-    setSelectedTreePath('');
-    setSelectedFolder(path.split('/').slice(0, -1).join('/'));
-    await refresh();
-    treeRef.current?.focus();
-    notify(`${trashLabel}成功，可在系统废纸篓/回收站中恢复`);
+    if (!path || busy || deletionLock.current) return;
+    deletionLock.current = true;
+    setBusy(trashLabel);
+    try {
+      await saveAll();
+      const result = await request('deleteFile', { id: project.id, path });
+      const deleted = Object.keys(latest.current.documents).filter(
+        (name) => name === path || name.startsWith(path + '/'),
+      );
+      await reloadDocuments([], deleted);
+      setTree(result.tree.files);
+      setDirectories(result.tree.directories || []);
+      setSelectedTreePath('');
+      setSelectedFolder(path.split('/').slice(0, -1).join('/'));
+      refreshSymbols(project.id);
+      notify(`${trashLabel}成功，可在系统废纸篓/回收站中恢复`);
+    } finally {
+      deletionLock.current = false;
+      setBusy('');
+      treeRef.current?.focus();
+    }
   }
   function treeKeys(event) {
     if (event.target.closest('input,textarea,[contenteditable="true"]')) return;
+    const focused = event.target.closest('[data-tree-path]');
+    const path = focused?.dataset.treePath || selectedTreePath;
     const mod = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
+    if (['ArrowUp', 'ArrowDown'].includes(event.key)) {
+      const buttons = [...event.currentTarget.querySelectorAll('[data-tree-path]')];
+      const index = buttons.indexOf(focused);
+      const next =
+        buttons[
+          Math.max(0, Math.min(buttons.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)))
+        ];
+      event.preventDefault();
+      next?.focus();
+      return;
+    }
     let action;
-    if (mod && key === 'c') action = () => clipFile(false);
-    if (mod && key === 'x') action = () => clipFile(true);
+    if (mod && key === 'c') action = () => clipFile(false, path);
+    if (mod && key === 'x') action = () => clipFile(true, path);
     if (mod && key === 'v') action = pasteFile;
-    if (event.key === 'Delete' || event.key === 'Backspace') action = () => deleteEntry();
-    if (event.key === 'F2' && selectedTreePath) action = () => openRename(selectedTreePath);
+    if (event.key === 'Delete' || event.key === 'Backspace') action = () => deleteEntry(path);
+    if (event.key === 'F2' && path) action = () => openRename(path);
     if (event.key === 'Escape') action = () => setFileMenu(null);
     if (action) {
       event.preventDefault();
       event.stopPropagation();
       safe(action)();
+    }
+  }
+  function chooseAddFiles(folder = false) {
+    addParent.current = selectedFolder;
+    setFileMenu(null);
+    (folder ? addFolderInput : addFileInput).current.click();
+  }
+  async function addExistingFiles(files, folder) {
+    if (!files.length) return;
+    if (
+      files.length > 1000 ||
+      files.some((file) => file.size > 24 * 1024 * 1024) ||
+      files.reduce((n, file) => n + file.size, 0) > 64 * 1024 * 1024
+    )
+      throw new Error('最多 1000 个文件，单文件 24 MB，单次总量 64 MB');
+    setBusy('添加文件');
+    try {
+      const entries = [];
+      for (const file of files) {
+        const data = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+          reader.onerror = () => reject(new Error('无法读取 ' + file.name));
+          reader.readAsDataURL(file);
+        });
+        entries.push({ path: folder ? file.webkitRelativePath : file.name, data });
+      }
+      const result = await request('addFiles', {
+        id: project.id,
+        parent: addParent.current,
+        files: entries,
+      });
+      setCollapsed(
+        (prior) =>
+          new Set(
+            [...prior].filter(
+              (path) => !result.applied.some((file) => file.startsWith(path + '/')),
+            ),
+          ),
+      );
+      await refresh();
+      notify(
+        `已添加 ${result.applied.length} 个文件${result.excluded.length ? '，排除 ' + result.excluded.length + ' 个缓存或敏感文件' : ''}`,
+      );
+    } finally {
+      setBusy('');
     }
   }
   function startCreate(kind) {
@@ -1144,26 +1236,29 @@ export default function App({ ctx = {} }) {
       <div className="il-assistant">
         <div className="il-chat-header">
           <span>{capabilities.assistant === 'chatgpt' ? 'ChatGPT' : '对话'}</span>
-          <button
-            className="il-icon"
-            title="在 DSH 中打开此对话"
-            aria-label="在 DSH 中打开此对话"
-            disabled={!!busy || !capabilities.agent}
-            onClick={() => openConversation()}
-          >
-            <Icon name="arrow" size={16} />
-          </button>
+          {capabilities.assistant !== 'chatgpt' && (
+            <button
+              className="il-icon"
+              title="在 DSH 中打开此对话"
+              aria-label="在 DSH 中打开此对话"
+              disabled={!!busy || !capabilities.agent}
+              onClick={() => openConversation()}
+            >
+              <Icon name="arrow" size={16} />
+            </button>
+          )}
         </div>
         {!capabilities.agent && capabilities.assistant !== 'chatgpt' && (
           <p className="il-model-error" role="status">
             DSH Agent 服务不可用，请确认在 DSH 内打开 inleaf。
           </p>
         )}
-        <div className="il-chat-scroll" aria-label="DSH Agent 对话">
+        <div
+          className="il-chat-scroll"
+          aria-label={capabilities.assistant === 'chatgpt' ? 'ChatGPT 对话' : 'DSH Agent 对话'}
+        >
           {!chatMessages.length && !chatRunning && (
-            <div className="il-chat-empty">
-              {capabilities.assistant === 'chatgpt' ? '在 ChatGPT 中继续对话' : '今天写点什么？'}
-            </div>
+            <div className="il-chat-empty">今天写点什么？</div>
           )}
           {chatMessages.map((message) => (
             <article
@@ -1204,47 +1299,85 @@ export default function App({ ctx = {} }) {
           )}
           <div ref={chatEnd} />
         </div>
-        {capabilities.assistant !== 'chatgpt' && (
-          <form
-            className="il-sidebar-composer"
-            onSubmit={(event) => {
-              event.preventDefault();
-              sendChat();
+        <form
+          className="il-sidebar-composer"
+          onSubmit={(event) => {
+            event.preventDefault();
+            sendChat();
+          }}
+        >
+          <textarea
+            aria-label={capabilities.assistant === 'chatgpt' ? '询问 ChatGPT' : '询问 DSH Agent'}
+            value={chatInput}
+            disabled={!capabilities.agent}
+            placeholder="询问或修改论文…"
+            onChange={(event) => setChatInput(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                sendChat();
+              }
             }}
-          >
-            <textarea
-              aria-label="询问 DSH Agent"
-              value={chatInput}
-              disabled={!capabilities.agent}
-              placeholder="询问或修改论文…"
-              onChange={(event) => setChatInput(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  sendChat();
-                }
-              }}
-            />
-            <div className="il-sidebar-composer-footer">
+          />
+          <div className="il-sidebar-composer-footer">
+            {capabilities.assistant === 'chatgpt' ? (
+              <div className="il-chat-model-pickers">
+                <select
+                  aria-label="聊天模型"
+                  value={chatModel}
+                  disabled={chatRunning || !chatModels.length}
+                  onChange={(event) => {
+                    setChatModel(event.target.value);
+                    setChatEffort('');
+                  }}
+                >
+                  {!chatModels.length && (
+                    <option value="">{chatError ? '连接未就绪' : '正在连接本机客户端…'}</option>
+                  )}
+                  {chatModels.map((model) => (
+                    <option key={model.id} value={model.id}>
+                      {model.name}
+                    </option>
+                  ))}
+                </select>
+                {!!chatModels.find((model) => model.id === chatModel)?.efforts.length && (
+                  <select
+                    aria-label="推理等级"
+                    value={chatEffort}
+                    disabled={chatRunning}
+                    onChange={(event) => setChatEffort(event.target.value)}
+                  >
+                    <option value="">默认</option>
+                    {chatModels
+                      .find((model) => model.id === chatModel)
+                      .efforts.map((effort) => (
+                        <option key={effort} value={effort}>
+                          {effort}
+                        </option>
+                      ))}
+                  </select>
+                )}
+              </div>
+            ) : (
               <span className="il-chat-model-label" title="模型在 DSH 对话中设置">
                 {capabilities.model?.split('/').at(-1) || 'DSH Agent'}
               </span>
-              {chatRunning ? (
-                <button type="button" className="il-btn" onClick={cancelChat}>
-                  停止
-                </button>
-              ) : (
-                <button
-                  type="submit"
-                  className="il-btn primary"
-                  disabled={!chatInput.trim() || !capabilities.agent}
-                >
-                  发送
-                </button>
-              )}
-            </div>
-          </form>
-        )}
+            )}
+            {chatRunning ? (
+              <button type="button" className="il-btn" onClick={cancelChat}>
+                停止
+              </button>
+            ) : (
+              <button
+                type="submit"
+                className="il-btn primary"
+                disabled={!chatInput.trim() || !capabilities.agent}
+              >
+                发送
+              </button>
+            )}
+          </div>
+        </form>
       </div>
     );
   }
@@ -1312,10 +1445,10 @@ export default function App({ ctx = {} }) {
                         onClick={safe(() => applyProposal(proposal, false))}
                         disabled={!!busy}
                       >
-                        {mode === 'pdf' ? '应用所选并编译' : '应用所选片段'}
+                        {mode === 'pdf' && build?.ok === false ? '应用所选并编译' : '应用所选片段'}
                       </Button>
                       <Button onClick={safe(() => applyProposal(proposal, true))} disabled={!!busy}>
-                        {mode === 'pdf' ? '全部应用并编译' : '全部应用'}
+                        {mode === 'pdf' && build?.ok === false ? '全部应用并编译' : '全部应用'}
                       </Button>
                     </>
                   )}
@@ -1417,7 +1550,7 @@ export default function App({ ctx = {} }) {
                     }),
                   )}
                 >
-                  在 DSH 中修复
+                  让 AI 修复
                 </Button>
                 <Button icon="play" disabled={!!busy} onClick={safe(compile)}>
                   重新编译
@@ -2194,6 +2327,12 @@ export default function App({ ctx = {} }) {
             <button role="menuitem" onClick={() => startCreate('folder')}>
               新建文件夹
             </button>
+            <button role="menuitem" onClick={() => chooseAddFiles(false)}>
+              添加文件…
+            </button>
+            <button role="menuitem" onClick={() => chooseAddFiles(true)}>
+              添加文件夹…
+            </button>
             <hr />
             <button role="menuitem" disabled={!fileMenu.path} onClick={() => clipFile(false)}>
               复制 <kbd>⌘/Ctrl C</kbd>
@@ -2298,7 +2437,7 @@ export default function App({ ctx = {} }) {
               </button>
               <button
                 className="il-icon"
-                title="新建 DSH 对话"
+                title={capabilities.assistant === 'chatgpt' ? '新建论文对话' : '新建 DSH 对话'}
                 onClick={() => newChat()}
                 disabled={!!busy || chatRunning || !capabilities.agent}
               >
@@ -2331,6 +2470,15 @@ export default function App({ ctx = {} }) {
                       }}
                     >
                       <Icon name="folder" size={14} />
+                    </button>
+                    <button
+                      className="il-icon"
+                      title="添加已有文件"
+                      aria-label="添加已有文件"
+                      disabled={!!busy}
+                      onClick={() => chooseAddFiles(false)}
+                    >
+                      <Icon name="upload" size={16} />
                     </button>
                     <button
                       className="il-icon"
@@ -2391,6 +2539,8 @@ export default function App({ ctx = {} }) {
                     ) : (
                       <button
                         key={row.path}
+                        data-tree-path={row.path}
+                        onFocus={() => selectTree(row.path, row.folder)}
                         title={row.path}
                         onContextMenu={(event) => {
                           treeMenu(event, row.path, row.folder);
@@ -2826,6 +2976,29 @@ export default function App({ ctx = {} }) {
         </div>
       )}
       {renderModal()}
+      <input
+        ref={addFileInput}
+        type="file"
+        multiple
+        hidden
+        onChange={(event) => {
+          const files = [...event.target.files];
+          event.target.value = '';
+          safe(() => addExistingFiles(files, false))();
+        }}
+      />
+      <input
+        ref={addFolderInput}
+        type="file"
+        multiple
+        webkitdirectory=""
+        hidden
+        onChange={(event) => {
+          const files = [...event.target.files];
+          event.target.value = '';
+          safe(() => addExistingFiles(files, true))();
+        }}
+      />
       <input
         ref={fileInput}
         type="file"

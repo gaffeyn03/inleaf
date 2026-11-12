@@ -1,6 +1,6 @@
 {
   "name": "dsh-inleaf",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "description": "本地 LaTeX 工作台，支持编译预览、AI 修改、公式渲染与有来源证据的文献核验。",
   "type": "module",
@@ -34,7 +34,14 @@
     "install.ps1",
     "LICENSE",
     "docs/",
-    "chatgpt/"
+    "chatgpt/README.md",
+    "chatgpt/plugin.json",
+    "chatgpt/server.mjs",
+    "chatgpt/configure.mjs",
+    "chatgpt/install.mjs",
+    "chatgpt/skills/",
+    ".agents/plugins/marketplace.json",
+    "chatgpt/web.mjs"
   ],
   "dsh": {
     "bundle": {
@@ -59,7 +66,9 @@
     "doctor": "node scripts/setup.mjs --check",
     "release:pack": "node scripts/release.mjs",
     "chatgpt": "node chatgpt/server.mjs",
-    "chatgpt:configure": "node chatgpt/configure.mjs"
+    "chatgpt:configure": "node chatgpt/configure.mjs",
+    "chatgpt:install": "node chatgpt/install.mjs",
+    "chatgpt:web": "node chatgpt/web.mjs"
   },
   "engines": {
     "node": ">=22"

@@ -91,9 +91,13 @@ npm start                              # http://127.0.0.1:3210
 
 ## ChatGPT 本地版
 
-另提供 [ChatGPT 插件](chatgpt/README.md)：使用 ChatGPT 原生对话，通过本地 MCP 读取论文、编译、提出 Diff，复用本地工作台完成审阅和写作。配置命令为 `npm run chatgpt:configure -- /absolute/paper-folder`。需要支持本地 MCP 的桌面客户端；尚未提交公开商店，也未声称已完成 ChatGPT 账号内安装。
+另提供 [ChatGPT 本地工作台](chatgpt/README.md)。运行 `npm run chatgpt:web -- /absolute/paper-folder`，打开本机地址，即可在左侧直接聊天、选择模型、编译排错和提出 Diff；通过官方 Codex App Server 使用本机已登录的账号能力，无需每次到客户端选择插件。聊天是独立的论文会话，修改仍在工作台确认。
+
+需要支持 App Server 的 Codex CLI 或 ChatGPT 桌面客户端；普通网页聊天不能启动本机进程。喜欢在客户端聊天中使用的用户，也可选择 `npm run chatgpt:install -- /absolute/paper-folder` 安装本地插件。此版本未上架公开商店。
 
 [写作演练记录](docs/qa-writing-rehearsal.md) 覆盖分文件论文、公式、BibTeX、真实编译、Diff 确认与 ZIP 往返。
+
+[文件与安装验收](docs/qa-file-lifecycle.md) 记录新建、导入、重命名、复制、移动、系统废纸篓恢复，以及本地插件安装和 MCP 到工作台的验证结果。
 
 ## 开发
 

@@ -1,38 +1,42 @@
-# inleaf for ChatGPT · 本地版
+# inleaf · ChatGPT 本地工作台
 
-复用 inleaf 的编辑、PDF、编译、公式、文献面板、版本和 ZIP 协作工作台。ChatGPT 通过本地 MCP 工具理解论文、编译排错和提出修改，不再套一层 DSH 聊天。
+直接在 inleaf 网页左侧聊天，右侧写作、查看 PDF 和确认 AI 修改。通过官方 Codex App Server 连接本机登录与模型能力，不需要每次到 ChatGPT 客户端选择插件，也不需要另填 OpenAI API key。
 
-## 配置
+## 启动网页工作台
 
-在 inleaf 仓库根目录运行（Node.js 22+）：
+需要 Node.js 22+、可用的本机 LaTeX 和支持 App Server 的 Codex CLI。macOS 优先使用 ChatGPT 客户端自带的 CLI；也可设置 `INLEAF_CODEX_PATH` 指向自己的 CLI。当前在客户端附带的 0.167.0-alpha.3.2 验证，其他版本以实际协议兼容性为准。
+
+源码安装：
 
 ```sh
 npm ci --ignore-scripts
 npm run build
 npm run setup:tex
-npm run chatgpt:configure -- /absolute/path/to/paper
+npm run chatgpt:web -- /absolute/path/to/paper
 ```
 
-请保留完整 inleaf 安装目录；生成配置会指向它，插件缓存不包含另一份论文工作台。最后一条命令生成 `chatgpt/mcp.json`，写入当前 Node、服务器及项目的绝对路径。它不进入 Git，也不包含密钥。只向插件暴露这个项目，切换项目需要重新配置和启动。
+下载的 Release 包已包含构建结果和运行依赖，配置好 LaTeX 后直接运行最后一条命令。打开终端打印的本机地址，在左侧“对话”中提问、选择模型与推理等级，支持多轮回复、停止和新建论文对话。尚未登录时，先在本机运行 `codex login`；工作台不会读取或向网页传递登录令牌。
 
-这是本地 stdio MCP 插件，供支持本地 MCP 的 ChatGPT 桌面／Codex 环境安装。插件目录为 `chatgpt/`，包含 `plugin.json`、生成的 `mcp.json` 和写作 skill。可通过本地 marketplace 加载；参考 [官方本地插件配置](https://developers.openai.com/plugins/build/plugins#install-a-local-plugin-manually)。所用客户端必须支持该功能，普通网页聊天不能直接启动本机进程。公开本地插件的商店提交另有准入要求，见 [Desktop-only plugins](https://developers.openai.com/plugins/deploy/desktop-only)。
+模型列表来自当前账号可用的 Codex 模型，不保证与 ChatGPT 普通聊天界面的模型列表相同。论文聊天独立于已有的 ChatGPT 对话，不嵌入或控制任意现有客户端窗口。对话历史与线程标识保存在项目 `.inleaf/chatgpt-chat.json`，重新打开可继续；不随 Overleaf ZIP 发布。
 
-也可在支持 MCP 的客户端直接使用生成文件中的 `command`、`args`、`env` 配置。手动启动与诊断：
+本地服务只监听回环地址，网页请求检查来源与会话 Cookie。聊天桥接使用私有 stdio，不公开 App Server 控制端口。只向该论文会话提供受限的 inleaf 工具；宿主命令执行关闭，执行环境必须是只读，权限请求不自动放行。AI 可读取、编译和提出 Diff，论文写入仍需在工作台勾选确认，应用前建立恢复点。
+
+## 可选：在 ChatGPT 客户端聊天中调用
+
+如果更习惯在客户端对话中工作，可额外安装本地插件：
 
 ```sh
-INLEAF_PROJECT=/absolute/path/to/paper npm run chatgpt
+npm run chatgpt:install -- /absolute/path/to/paper
 ```
 
-MCP 服务器使用标准输入输出，日志和工作台地址打印到标准错误，不在标准输出混入日志。调用 `project_tree` 也会返回本机工作台地址；在同一电脑浏览器中打开即可编辑、查看 PDF 和确认修改。当前界面是本地浏览器工作台，没有宣称已在 ChatGPT 内嵌全屏编辑器。
+它生成本机 `chatgpt/mcp.json`，通过官方 `codex plugin` CLI 注册来源并安装启用。刷新插件页，选择 inleaf 本地来源，在新对话中选择插件。仅运行 `chatgpt:configure` 会生成配置，不会安装。需要保留完整安装目录，切换绑定论文时重跑安装命令；生成配置不进入 Git 或下载包。
 
-## 工具与确认
+工具包括 `project_tree`、`read_file`、`compile`、`diagnostics`、`propose_edit`、`pending_edits`。工具返回本机工作台地址，用它看 PDF 和确认 Diff。没有远程 `apply`、`save` 或 `delete` 工具。当前使用 stdio 的本地插件，不是公开商店上架；普通网页聊天不能启动本机进程。
 
-- `project_tree`：项目文件树与工作台地址。
-- `read_file`：读取源码，拒绝越出项目的路径。
-- `compile`、`diagnostics`：本地编译及错误日志。
-- `propose_edit`：提供完整修改内容，生成 Diff。
-- `pending_edits`：待审阅修改。
+MCP 客户端关闭后，它启动的临时工作台也会结束；要持续在浏览器工作，使用上面的 `chatgpt:web` 独立启动方式。
 
-没有远程 `apply`、`save` 或 `delete` 工具。用户在本地工作台查看 Diff、应用片段和创建备份；用户确认前论文不变。ChatGPT 检索与模型由宿主提供，不需要额外 OpenAI API key；独立工作台中的文献面板可使用 Crossref，无法直接调用 DSH 内置搜索。
+## 使用边界
 
-本地源文件只在调用读取工具时发送给连接的宿主。此版本不默认开公网端口或隧道，也未提交商店。MCP 协议、真实编译与 Diff/ZIP 集成已自动化验证；最终 ChatGPT 账号内的安装、权限和 UI 装载需要在相应客户端验证。
+联网聊天会将用户输入及工具读取的论文内容发送给所连接的模型。离线编辑和已安装宏包的本地编译仍可使用。文献面板可通过 Crossref 核验；DSH 内置搜索在 DSH 版本中使用。检索不到来源不等于文献虚构。
+
+集成依据 [官方 App Server 文档](https://learn.chatgpt.com/docs/app-server) 与 [本地插件配置](https://developers.openai.com/plugins/build/plugins#install-a-local-plugin-manually)。验证结果见 [文件与聊天验收](../docs/qa-file-lifecycle.md)。

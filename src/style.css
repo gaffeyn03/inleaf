@@ -2884,3 +2884,24 @@ html[data-platform='darwin'] .il-header {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.il-file-menu {
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+}
+.il-chat-model-pickers {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  gap: 4px;
+}
+.il-chat-model-pickers select {
+  min-width: 0;
+  max-width: 155px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  padding: 3px;
+}

@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { apply } from './index.js';
+import { createCodexChat } from './lib/codex-chat.js';
 
 export function startStandalone({
   port = Number(process.env.PORT || 3210),
@@ -12,6 +13,8 @@ export function startStandalone({
   assistant = 'dsh',
 } = {}) {
   const routes = [];
+  const disposers = [];
+  let nativeTool;
   const secret = randomBytes(32).toString('hex');
   let address;
   const context = {
@@ -35,6 +38,7 @@ export function startStandalone({
     },
     tools: {
       register(tool) {
+        nativeTool = tool;
         onTool?.(tool);
         return () => {};
       },
@@ -43,10 +47,12 @@ export function startStandalone({
       if (services.every((service) => this[service])) callback(this);
     },
     effect(callback) {
-      callback();
+      const dispose = callback();
+      if (typeof dispose === 'function') disposers.push(dispose);
     },
   };
-  apply(context, { assistant });
+  const chat = assistant === 'chatgpt' ? createCodexChat({ getTool: () => nativeTool }) : undefined;
+  apply(context, { assistant }, { chat });
   const server = createServer(async (request, response) => {
     try {
       if (request.headers.host !== address) {
@@ -72,6 +78,9 @@ export function startStandalone({
       if (!response.headersSent) response.writeHead(500);
       response.end(error.message);
     }
+  });
+  server.on('close', () => {
+    for (const dispose of disposers) Promise.resolve(dispose()).catch(() => {});
   });
   return new Promise((resolve) => {
     server.listen(port, hostname, () => {

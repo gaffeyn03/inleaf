@@ -69,7 +69,7 @@ const ZIP_PATH = '/plugins/dsh-inleaf/zip';
 const RAW_PATH = '/plugins/dsh-inleaf/raw';
 const runFile = promisify(execFile);
 const ASSET_DIR = fileURLToPath(new URL('./web/', import.meta.url));
-const VERSION = '0.7.0';
+const VERSION = '0.8.0';
 
 const DEFAULT_CONFIG = {
   compileTimeoutMs: 180_000,
@@ -198,16 +198,18 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
   let sessions;
   let workspaceRegistry;
   const chatSessions = new Set();
-  const agentChat = createAgentChat({
-    getAgents: () => agents,
-    getSession: () => sessions,
-    readSessionId: async (project) => (await readProjectSettings(project.path)).chatSessionId,
-    writeSessionId: async (project, sessionId) => {
-      const settings = await readProjectSettings(project.path);
-      await writeProjectSettings(project.path, { ...settings, chatSessionId: sessionId });
-    },
-    onSession: (sessionId) => chatSessions.add(sessionId),
-  });
+  const agentChat =
+    dependencies.chat ||
+    createAgentChat({
+      getAgents: () => agents,
+      getSession: () => sessions,
+      readSessionId: async (project) => (await readProjectSettings(project.path)).chatSessionId,
+      writeSessionId: async (project, sessionId) => {
+        const settings = await readProjectSettings(project.path);
+        await writeProjectSettings(project.path, { ...settings, chatSessionId: sessionId });
+      },
+      onSession: (sessionId) => chatSessions.add(sessionId),
+    });
   ctx.effect(() => () => agentChat.dispose());
   ctx.effect(() => {
     let active = true;
@@ -362,7 +364,7 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
       latexmk: toolchain.latexmk ?? null,
       tectonic: toolchain.tectonic ?? null,
       llm: llm !== undefined,
-      agent: agents !== undefined,
+      agent: agents !== undefined || !!dependencies.chat,
       assistant: config.assistant || 'dsh',
       citationSearch: typeof web?.search === 'function',
       model: selection === undefined ? null : `${selection.provider}/${selection.model}`,
@@ -944,6 +946,41 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
           },
         );
         return { ...written, conflict: false };
+      }
+      case 'addFiles': {
+        const record = await loadProject(params.id);
+        const parent = params.parent ? assertEditablePath(params.parent) : '';
+        if (parent && !(await stat(await safeTarget(record.path, parent))).isDirectory())
+          throw new Error('目标不是文件夹');
+        if (!Array.isArray(params.files) || !params.files.length || params.files.length > 1000)
+          throw new Error('请选择 1–1000 个文件');
+        const changes = [],
+          excluded = [],
+          seen = new Set();
+        let total = 0;
+        for (const file of params.files) {
+          const relativePath = cleanRelativePath(file.path);
+          if (publishExclusions(relativePath) !== undefined) {
+            excluded.push(relativePath);
+            continue;
+          }
+          const path = assertEditablePath([parent, relativePath].filter(Boolean).join('/'));
+          const key = path.toLowerCase();
+          if (seen.has(key)) throw new Error('文件重名：' + path);
+          seen.add(key);
+          if (typeof file.data !== 'string' || file.data.length > 34 * 1024 * 1024)
+            throw new Error('文件过大：' + path);
+          const bytes = Buffer.from(file.data, 'base64');
+          if (bytes.toString('base64') !== file.data) throw new Error('文件编码无效：' + path);
+          total += bytes.length;
+          if (bytes.length > 24 * 1024 * 1024 || total > 64 * 1024 * 1024)
+            throw new Error('单文件限制 24 MB，单次总量限制 64 MB');
+          if (await pathExists(await safeTarget(record.path, path)))
+            throw new Error('同名文件已存在，未导入任何文件：' + path);
+          changes.push({ path, bytes, expectedHash: null });
+        }
+        const result = await applyTransaction(record.path, record.mainFile, changes, 'add-files');
+        return { ...result, excluded };
       }
       case 'createFile': {
         const record = await loadProject(params.id);

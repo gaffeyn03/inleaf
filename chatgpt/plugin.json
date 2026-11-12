@@ -1,8 +1,16 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "inleaf",
-  "version": "0.1.0",
+  "version": "0.8.0",
   "description": "Local LaTeX writing, compilation and reviewed edits with ChatGPT.",
   "license": "MIT",
-  "repository": "https://github.com/gaffeyn03/inleaf"
+  "repository": "https://github.com/gaffeyn03/inleaf",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "inleaf",
+        "shortDescription": "本地 LaTeX 写作、编译与可确认的 AI 修改"
+      }
+    }
+  }
 }

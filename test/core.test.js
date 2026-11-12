@@ -369,6 +369,78 @@ test('explorer preserves copies and sends folder deletions to the system trash a
   assert.deepEqual(await readFile(join(recycled.at(-1), 'plot.png')), bytes);
   assert.equal((await action('file', { id, path: 'figures 副本/main.tex' })).text, 'source');
 });
+test('complete file lifecycle: import, rename, copy, move, collision, delete and external restore', async () => {
+  const projectRoot = join(temporary, 'full-file-lifecycle');
+  await mkdir(projectRoot);
+  const { id } = (await action('open', { path: projectRoot })).project;
+  await action('createFolder', { id, path: 'chapters/experiment/empty' });
+  await action('createFile', { id, path: 'chapters/experiment/method.tex', text: 'original' });
+  const file = await action('file', { id, path: 'chapters/experiment/method.tex' });
+  await action('save', { id, path: file.path, baseMtime: file.mtimeMs, text: 'saved content' });
+  await action('renameFile', { id, from: file.path, to: 'chapters/experiment/results.tex' });
+  await action('renameFile', { id, from: 'chapters/experiment', to: 'chapters/revised' });
+  const copy = await action('copyFile', {
+    id,
+    from: 'chapters/revised/results.tex',
+    parent: 'chapters',
+  });
+  assert.equal((await action('file', { id, path: copy.to })).text, 'saved content');
+  await action('renameFile', { id, from: copy.to, to: 'moved.tex' });
+  const folderCopy = await action('copyFile', { id, from: 'chapters/revised', parent: '' });
+  await assert.rejects(
+    action('renameFile', { id, from: 'moved.tex', to: 'chapters/revised/results.tex' }),
+  );
+  assert.equal((await action('file', { id, path: 'moved.tex' })).text, 'saved content');
+  // Typical paper assets are large enough to expose recursive base64-regex failures.
+  const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(1024 * 1024)]);
+  const imported = await action('addFiles', {
+    id,
+    parent: 'chapters/revised',
+    files: [
+      { path: 'assets/figure.png', data: png.toString('base64') },
+      { path: 'assets/reference.pdf', data: Buffer.from('%PDF-1.4\n').toString('base64') },
+      { path: 'assets/.env', data: Buffer.from('secret').toString('base64') },
+      {
+        path: 'assets/.codex/config.toml',
+        data: Buffer.from('private settings').toString('base64'),
+      },
+    ],
+  });
+  assert.equal(imported.applied.length, 2);
+  assert.deepEqual(imported.excluded, ['assets/.env', 'assets/.codex/config.toml']);
+  assert.deepEqual(await readFile(join(projectRoot, 'chapters/revised/assets/figure.png')), png);
+  for (const path of imported.applied)
+    assert.equal((await action('file', { id, path })).binary, true);
+  await assert.rejects(
+    action('addFiles', {
+      id,
+      files: [
+        { path: 'not-written.txt', data: 'bmV3' },
+        { path: 'moved.tex', data: 'b3ZlcndyaXRl' },
+      ],
+    }),
+  );
+  await assert.rejects(readFile(join(projectRoot, 'not-written.txt')));
+  await assert.rejects(action('addFiles', { id, files: [{ path: '../escape.tex', data: '' }] }));
+  await assert.rejects(action('addFiles', { id, files: [{ path: 'broken.png', data: '!!!!' }] }));
+  await action('deleteFile', { id, path: 'moved.tex' });
+  await assert.rejects(readFile(join(projectRoot, 'moved.tex')));
+  await rename(recycled.at(-1), join(projectRoot, 'moved.tex'));
+  assert.equal((await action('file', { id, path: 'moved.tex' })).text, 'saved content');
+  await action('deleteFile', { id, path: 'chapters/revised' });
+  const recycledFolder = recycled.at(-1);
+  assert.deepEqual(await readFile(join(recycledFolder, 'assets/figure.png')), png);
+  await rename(recycledFolder, join(projectRoot, 'chapters/revised'));
+  const refreshed = await action('refresh', { id });
+  assert.ok(refreshed.tree.directories.includes('chapters/revised/empty'));
+  assert.ok(
+    refreshed.tree.files.some((file) => file.path === 'chapters/revised/assets/reference.pdf'),
+  );
+  assert.equal(
+    (await action('file', { id, path: folderCopy.to + '/results.tex' })).text,
+    'saved content',
+  );
+});
 test('notes persist anchors, support deletion, and reject stale updates', async () => {
   const first = await action('commentUpdate', {
     id,
