@@ -1,3 +1,4 @@
+import { createDirectoryPicker } from './lib/directory-picker.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
@@ -52,7 +53,7 @@ export function startStandalone({
     },
   };
   const chat = assistant === 'chatgpt' ? createCodexChat({ getTool: () => nativeTool }) : undefined;
-  apply(context, { assistant }, { chat });
+  apply(context, { assistant }, { chat, pickDirectory: createDirectoryPicker() });
   const server = createServer(async (request, response) => {
     try {
       if (request.headers.host !== address) {

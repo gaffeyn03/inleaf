@@ -128,6 +128,8 @@ export default function App({ ctx = {} }) {
   const [sidebarTab, setSidebarTab] = useState('files');
   const [toolTab, setToolTab] = useState('info');
   const [chatMessages, setChatMessages] = useState([]);
+  const [contextScope, setContextScope] = useState('auto');
+  const [contextFiles, setContextFiles] = useState([]);
   const [chatRunning, setChatRunning] = useState(false);
   const [chatError, setChatError] = useState('');
   const [chatInput, setChatInput] = useState('');
@@ -149,6 +151,7 @@ export default function App({ ctx = {} }) {
   const [mobile, setMobile] = useState('source');
   const [ratio, setRatio] = useState(0.5);
   const [build, setBuild] = useState(null);
+  const observedBuild = useRef(0);
   const [logsOpen, setLogsOpen] = useState(false);
   const [autoCompile, setAutoCompile] = useState(false);
   const [compiling, setCompiling] = useState(false);
@@ -240,6 +243,37 @@ export default function App({ ctx = {} }) {
       }
     };
   useEffect(() => {
+    if (!project || sidebarTab !== 'chats' || capabilities.assistant === 'chatgpt') return;
+    let alive = true;
+    request('models')
+      .then(({ providers, errors }) => {
+        if (!alive) return;
+        const models = providers.flatMap((provider) =>
+          provider.models.map((model) => ({
+            id: JSON.stringify({ provider: provider.id, model: model.id }),
+            name: model.name || model.id,
+            efforts: (model.reasoning?.efforts || []).map((e) => e.id),
+          })),
+        );
+        setChatModels(models);
+        setChatModel(
+          (prior) =>
+            prior ||
+            models.find((m) => {
+              const route = JSON.parse(m.id);
+              return `${route.provider}/${route.model}` === capabilities.model;
+            })?.id ||
+            models[0]?.id ||
+            '',
+        );
+        if (!models.length && errors?.length) setChatError(errors.join('；'));
+      })
+      .catch((error) => alive && setChatError(error.message));
+    return () => {
+      alive = false;
+    };
+  }, [project?.id, sidebarTab, capabilities.assistant]);
+  useEffect(() => {
     if (!project || sidebarTab !== 'chats' || !capabilities.agent) return undefined;
     let alive = true;
     let chatPending = false;
@@ -262,7 +296,11 @@ export default function App({ ctx = {} }) {
             setChatModel(
               (prior) =>
                 prior ||
-                result.model ||
+                (typeof result.model === 'string'
+                  ? result.model
+                  : result.model
+                    ? JSON.stringify({ provider: result.model.provider, model: result.model.model })
+                    : '') ||
                 result.models.find((model) => model.isDefault)?.id ||
                 result.models[0]?.id ||
                 '',
@@ -395,7 +433,10 @@ export default function App({ ctx = {} }) {
     storeDocuments({});
     setActive('');
     setBuild(null);
+    observedBuild.current = payload.settings?.lastCompile?.at || 0;
     setSelection(null);
+    setContextScope('auto');
+    setContextFiles([]);
     setProposals([]);
     setChatMessages([]);
     setChatRunning(false);
@@ -477,7 +518,25 @@ export default function App({ ctx = {} }) {
     async function poll() {
       try {
         const result = await request('proposals', { id: project.id });
-        if (!controller.signal.aborted) setProposals(result.proposals);
+        if (controller.signal.aborted) return;
+        setProposals(result.proposals);
+        const summary = result.build;
+        if (summary?.at && summary.at !== observedBuild.current) {
+          const log = await request('log', { id: project.id });
+          if (controller.signal.aborted) return;
+          observedBuild.current = summary.at;
+          setBuild((prior) => ({
+            ...summary,
+            ...log,
+            pdfUrl: summary.ok
+              ? `/plugins/dsh-inleaf/pdf?id=${project.id}&v=${summary.at}`
+              : prior?.pdfUrl,
+          }));
+          if (!summary.ok) {
+            setMode('pdf');
+            setLogsOpen(true);
+          } else setLogsOpen(false);
+        }
       } catch {}
     }
     poll();
@@ -494,24 +553,22 @@ export default function App({ ctx = {} }) {
       ? await picker.pick()
       : workspace?.pickDirectory
         ? await workspace.pickDirectory()
-        : null;
-    if (picked) {
-      const path = typeof picked === 'string' ? picked : picked.path;
-      setFolder(path);
-      return path;
-    }
-    return null;
+        : (await request('pickDirectory')).path;
+    const path = typeof picked === 'string' ? picked : picked?.path;
+    if (path) setFolder(path);
+    return path || null;
   }
   async function openFolder() {
     await saveAll();
-    setModal('open');
-    setFolder('');
-    try {
-      const path = await pickFolder();
-      if (path) await openProject(path);
-    } catch (error) {
-      notify(error.message);
-    }
+    const path = await pickFolder();
+    if (path) await openProject(path);
+  }
+  async function chooseChatWorkspace() {
+    const path = await pickFolder();
+    if (!path) return;
+    const result = await request('chatWorkspace', { id: project.id, path });
+    setChatWorkspace(result.workspacePath);
+    notify('已更新聊天工作目录');
   }
   async function openFile(path, line) {
     if (!project || latest.current.busy) return;
@@ -567,6 +624,7 @@ export default function App({ ctx = {} }) {
       saved = true;
       const result = await request('compile', { id: target.id, engine: target.engine });
       if (latest.current.project?.id !== target.id) return;
+      observedBuild.current = result.at || observedBuild.current;
       setBuild((prior) => ({ ...result, pdfUrl: result.ok ? result.pdfUrl : prior?.pdfUrl }));
       if (!automatic || !result.ok) setMode('pdf');
       setLogsOpen(!result.ok);
@@ -722,8 +780,20 @@ export default function App({ ctx = {} }) {
         instruction: text,
         ...(capabilities.assistant === 'chatgpt'
           ? { model: chatModel || undefined, effort: chatEffort || undefined }
-          : {}),
-        selection: selection?.text ? selection : undefined,
+          : chatModel
+            ? {
+                model: {
+                  ...JSON.parse(chatModel),
+                  ...(chatEffort ? { reasoningEffort: chatEffort } : {}),
+                },
+              }
+            : {}),
+        scope: contextScope === 'auto' ? (selection?.text ? 'selection' : 'file') : contextScope,
+        files: contextScope === 'files' ? contextFiles : undefined,
+        selection:
+          (contextScope === 'selection' || contextScope === 'auto') && selection?.text
+            ? selection
+            : undefined,
       });
       setChatRunning(!!result?.running);
     } catch (error) {
@@ -770,7 +840,11 @@ export default function App({ ctx = {} }) {
     const result = await request('chatSession', { id: project.id, conversationId: id });
     setChatMessages(result.messages || []);
     setConversationId(result.conversationId);
-    setChatModel(result.model || '');
+    setChatModel(
+      typeof result.model === 'object'
+        ? JSON.stringify({ provider: result.model.provider, model: result.model.model })
+        : result.model || '',
+    );
     setChatError(result.error || '');
   }
   async function newChat() {
@@ -808,8 +882,9 @@ export default function App({ ctx = {} }) {
         fresh: options.fresh === true,
       });
       if (!result?.sessionId) throw new Error('未能创建 DSH 对话');
-      if (!ctx.uiWorkspace?.openSession) throw new Error('当前 DSH 环境不支持打开内置对话');
-      ctx.uiWorkspace.openSession(result.sessionId);
+      const workspace = ctx.get?.('uiWorkspace') || ctx.uiWorkspace;
+      if (!workspace?.openSession) throw new Error('当前 DSH 环境不支持打开内置对话');
+      workspace.openSession(result.sessionId);
       return result;
     } catch (error) {
       notify(error.message);
@@ -1285,7 +1360,21 @@ export default function App({ ctx = {} }) {
     return (
       <div className="il-assistant">
         <div className="il-chat-header">
-          <span>{capabilities.assistant === 'chatgpt' ? 'ChatGPT' : '对话'}</span>
+          <select
+            aria-label="会话历史"
+            value={conversationId}
+            disabled={chatRunning}
+            onChange={(event) => safe(() => switchChat(event.target.value))()}
+          >
+            {!chatHistory.some((item) => item.id === conversationId) && (
+              <option value={conversationId}>新对话</option>
+            )}
+            {chatHistory.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.title}
+              </option>
+            ))}
+          </select>
           {capabilities.assistant !== 'chatgpt' && (
             <button
               className="il-icon"
@@ -1298,69 +1387,10 @@ export default function App({ ctx = {} }) {
             </button>
           )}
         </div>
-        {!capabilities.agent && capabilities.assistant !== 'chatgpt' && (
+        {!capabilities.agent && (
           <p className="il-model-error" role="status">
-            DSH Agent 服务不可用，请确认在 DSH 内打开 inleaf。
+            聊天未连接，请检查客户端服务。
           </p>
-        )}
-        {capabilities.assistant === 'chatgpt' && (
-          <div className="il-chat-history">
-            <select
-              aria-label="会话历史"
-              value={conversationId}
-              disabled={chatRunning}
-              onChange={(event) => safe(() => switchChat(event.target.value))()}
-            >
-              {!chatHistory.some((item) => item.id === conversationId) && (
-                <option value={conversationId}>新对话</option>
-              )}
-              {chatHistory.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.title}
-                </option>
-              ))}
-            </select>
-            <details className="il-workspace-choice">
-              <summary>聊天工作目录</summary>
-              <input
-                aria-label="聊天工作目录"
-                defaultValue={chatWorkspace}
-                key={chatWorkspace}
-                placeholder="粘贴本地文件夹路径"
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter')
-                    safe(async () => {
-                      const r = await request('chatWorkspace', {
-                        id: project.id,
-                        path: event.currentTarget.value,
-                      });
-                      setChatWorkspace(r.workspacePath);
-                      notify('已设置聊天工作目录');
-                    })();
-                }}
-              />
-              <small>输入路径后按 Enter，下一轮会话使用该目录</small>
-              <button
-                type="button"
-                disabled={chatRunning}
-                onClick={safe(async () => {
-                  await request('chatWorkspace', {
-                    id: project.id,
-                    path: chatWorkspace,
-                    open: true,
-                  });
-                  notify('已请求在 Codex 中打开；请在客户端确认项目归属');
-                })}
-              >
-                在 Codex 中打开工作目录
-              </button>
-            </details>
-            {chatFolder && (
-              <div className="il-chat-folder" title={chatFolder}>
-                会话目录 · {chatFolder}
-              </div>
-            )}
-          </div>
         )}
         <div
           className="il-chat-scroll"
@@ -1429,49 +1459,59 @@ export default function App({ ctx = {} }) {
             }}
           />
           <div className="il-sidebar-composer-footer">
-            {capabilities.assistant === 'chatgpt' ? (
-              <div className="il-chat-model-pickers">
-                <select
-                  aria-label="聊天模型"
-                  value={chatModel}
-                  disabled={chatRunning || !chatModels.length}
-                  onChange={(event) => {
-                    setChatModel(event.target.value);
-                    setChatEffort('');
-                  }}
-                >
-                  {!chatModels.length && (
-                    <option value="">{chatError ? '连接未就绪' : '正在连接本机客户端…'}</option>
-                  )}
-                  {chatModels.map((model) => (
-                    <option key={model.id} value={model.id}>
-                      {model.name}
-                    </option>
-                  ))}
-                </select>
-                {!!chatModels.find((model) => model.id === chatModel)?.efforts.length && (
-                  <select
-                    aria-label="推理等级"
-                    value={chatEffort}
-                    disabled={chatRunning}
-                    onChange={(event) => setChatEffort(event.target.value)}
-                  >
-                    <option value="">默认</option>
-                    {chatModels
-                      .find((model) => model.id === chatModel)
-                      .efforts.map((effort) => (
-                        <option key={effort} value={effort}>
-                          {effort}
-                        </option>
-                      ))}
-                  </select>
+            <div className="il-chat-model-pickers">
+              <select
+                aria-label="聊天模型"
+                value={chatModel}
+                disabled={chatRunning || !chatModels.length}
+                onChange={(event) => {
+                  setChatModel(event.target.value);
+                  setChatEffort('');
+                }}
+              >
+                {!chatModels.length && (
+                  <option value="">{chatError ? '连接未就绪' : '使用默认模型'}</option>
                 )}
-              </div>
-            ) : (
-              <span className="il-chat-model-label" title="模型在 DSH 对话中设置">
-                {capabilities.model?.split('/').at(-1) || 'DSH Agent'}
-              </span>
-            )}
+                {chatModels.map((model) => (
+                  <option key={model.id} value={model.id}>
+                    {model.name}
+                  </option>
+                ))}
+              </select>
+              {!!chatModels.find((model) => model.id === chatModel)?.efforts.length && (
+                <select
+                  aria-label="推理等级"
+                  value={chatEffort}
+                  disabled={chatRunning}
+                  onChange={(event) => setChatEffort(event.target.value)}
+                >
+                  <option value="">默认</option>
+                  {chatModels
+                    .find((model) => model.id === chatModel)
+                    .efforts.map((effort) => (
+                      <option key={effort} value={effort}>
+                        {effort}
+                      </option>
+                    ))}
+                </select>
+              )}
+            </div>
+            <select
+              className="il-context-picker"
+              aria-label="上下文范围"
+              value={contextScope}
+              disabled={chatRunning}
+              onChange={(event) => {
+                if (event.target.value === 'files') setModal('chatContext');
+                else setContextScope(event.target.value);
+              }}
+            >
+              <option value="auto">{selection?.text ? '选区' : '当前文件'}</option>
+              <option value="project">整个项目</option>
+              <option value="files">
+                {contextScope === 'files' ? `${contextFiles.length} 个文件` : '指定文件…'}
+              </option>
+            </select>
             {chatRunning ? (
               <button type="button" className="il-btn" onClick={cancelChat}>
                 停止
@@ -1749,9 +1789,45 @@ export default function App({ ctx = {} }) {
       conflict: '处理外部修改',
       help: '写作快捷键',
       math: '公式',
+      chatContext: '选择对话上下文',
     };
     let body, footer;
-    if (modal === 'math') {
+    if (modal === 'chatContext') {
+      body = (
+        <div className="il-context-files">
+          {tree
+            .filter((file) => /\.(tex|ltx|bib|sty|cls|txt|md)$/i.test(file.path))
+            .map((file) => (
+              <label key={file.path}>
+                <input
+                  type="checkbox"
+                  checked={contextFiles.includes(file.path)}
+                  onChange={(event) =>
+                    setContextFiles((prior) =>
+                      event.target.checked
+                        ? [...prior, file.path]
+                        : prior.filter((path) => path !== file.path),
+                    )
+                  }
+                />
+                {file.path}
+              </label>
+            ))}
+        </div>
+      );
+      footer = (
+        <Button
+          primary
+          disabled={!contextFiles.length || contextFiles.length > 30}
+          onClick={() => {
+            setContextScope('files');
+            setModal('');
+          }}
+        >
+          使用这些文件
+        </Button>
+      );
+    } else if (modal === 'math') {
       body = (
         <MathPanel
           text={doc?.text || ''}
@@ -1770,9 +1846,10 @@ export default function App({ ctx = {} }) {
             <input
               autoFocus
               className="il-field"
-              placeholder="/Users/you/Documents/papers"
+              placeholder="选择本地文件夹"
               value={folder}
-              onChange={(event) => setFolder(event.target.value)}
+              readOnly
+              onClick={safe(pickFolder)}
             />
             <Button icon="folder" onClick={safe(pickFolder)}>
               选择文件夹
@@ -2192,34 +2269,6 @@ export default function App({ ctx = {} }) {
             <Button onClick={safe(openFolder)}>切换项目</Button>
           </div>
           {project && (
-            <form
-              className="il-project-name-form"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const name = event.currentTarget.elements.namedItem('projectName').value;
-                safe(() => updateSettings({ name }))();
-              }}
-            >
-              <label className="il-label" htmlFor="il-project-name">
-                项目名称
-              </label>
-              <div className="il-form-row">
-                <input
-                  className="il-field"
-                  id="il-project-name"
-                  name="projectName"
-                  key={`${project.id}:${project.name}`}
-                  defaultValue={project.name}
-                  maxLength={150}
-                  required
-                />
-                <Button type="submit" disabled={!!busy}>
-                  保存名称
-                </Button>
-              </div>
-            </form>
-          )}
-          {project && (
             <div className="il-form-row">
               <div>
                 <label className="il-label">编译主文件</label>
@@ -2253,15 +2302,37 @@ export default function App({ ctx = {} }) {
             </div>
           )}
           {renderEditorPreferences()}
-          <div className="il-section-title">文件管理</div>
-          <div className="il-actions">
-            <Button disabled={!active} onClick={openRename}>
-              重命名文件
-            </Button>
-            <Button disabled={!active} onClick={safe(() => deleteEntry(active))}>
-              {trashLabel}
-            </Button>
-          </div>
+          {project && capabilities.assistant === 'chatgpt' && (
+            <details className="il-workspace-choice">
+              <summary>聊天设置</summary>
+              <label className="il-label">聊天工作目录</label>
+              <div className="il-form-row">
+                <input
+                  className="il-field"
+                  aria-label="聊天工作目录"
+                  readOnly
+                  value={chatWorkspace || project.path}
+                />
+                <Button disabled={chatRunning} onClick={safe(chooseChatWorkspace)}>
+                  选择文件夹
+                </Button>
+              </div>
+              <Button
+                disabled={chatRunning}
+                onClick={safe(async () => {
+                  await request('chatWorkspace', {
+                    id: project.id,
+                    path: chatWorkspace || project.path,
+                    open: true,
+                  });
+                  notify('已在 Codex 中打开工作目录');
+                })}
+              >
+                在 Codex 中打开
+              </Button>
+              {chatFolder && <small title={chatFolder}>记录位置：{chatFolder}</small>}
+            </details>
+          )}
         </>
       );
       footer = (
@@ -2506,19 +2577,6 @@ export default function App({ ctx = {} }) {
               >
                 <span className="il-wide-only">Overleaf 协作</span>
               </Button>
-              <Button primary icon="play" onClick={safe(compile)} disabled={!!busy || compiling}>
-                {compiling ? '编译中' : '编译'}
-                <kbd
-                  className="il-wide-only"
-                  style={{
-                    color: 'inherit',
-                    borderColor: 'currentColor',
-                    background: 'transparent',
-                  }}
-                >
-                  ⌘ ↵
-                </kbd>
-              </Button>
             </>
           )}
         </div>
@@ -2691,11 +2749,11 @@ export default function App({ ctx = {} }) {
                     ),
                   )}
                 </div>
-                <div className="il-outline">
-                  <div className="il-explorer-title">
+                <details className="il-outline" open={!!filter}>
+                  <summary className="il-explorer-title">
                     <span>章节大纲</span>
                     <Icon name="book" size={12} />
-                  </div>
+                  </summary>
                   {symbols.headings.map((heading, index) => (
                     <button
                       key={index}
@@ -2706,7 +2764,7 @@ export default function App({ ctx = {} }) {
                       {heading.title}
                     </button>
                   ))}
-                </div>
+                </details>
                 <div className="il-explorer-bottom">
                   <span>
                     <span className="il-dot" /> {tree.length} 个文件
@@ -3079,8 +3137,7 @@ export default function App({ ctx = {} }) {
           {project && (
             <>
               <button
-                className="il-btn text"
-                style={{ fontSize: 9, padding: '0 4px', minHeight: 18 }}
+                className="il-btn text il-mobile-preview"
                 onClick={() => setMobile(mobile === 'source' ? 'preview' : 'source')}
               >
                 {mobile === 'source' ? '查看预览' : '查看源码'}

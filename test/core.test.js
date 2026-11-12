@@ -668,6 +668,13 @@ test('actual local compiler produces PDF and diagnostics', async (t) => {
   });
   assert.equal(failed.ok, false);
   assert.ok(failed.errors.length > 0);
+  const agentResult = await tool.execute({ action: 'compile', projectId: id, engine: 'pdflatex' });
+  assert.deepEqual(
+    agentResult,
+    JSON.parse(JSON.stringify(agentResult)),
+    'Agent tool output must be lossless JSON',
+  );
+  assert.equal(agentResult.data.ok, false);
 });
 test('DSH conversation sessions create, resume and inject project context', async () => {
   const created = [];
@@ -707,6 +714,7 @@ test('DSH conversation sessions create, resume and inject project context', asyn
   };
   const callbacks = {
     getAgents: () => agents,
+    getModel: () => ({ provider: 'test', model: 'paper' }),
     getSession: () => ({ get: () => history }),
     readSessionId: async () => saved,
     writeSessionId: async (_project, id) => {
@@ -722,6 +730,7 @@ test('DSH conversation sessions create, resume and inject project context', asyn
   });
   assert.equal(created.length, 1);
   assert.equal(first.sessionId, created[0].sessionId);
+  assert.deepEqual(created[0].agentOptions, { provider: 'test', model: 'paper' });
   assert.equal(saved, first.sessionId);
   assert.equal(injected.length, 1);
   assert.match(injected[0].content[0].text, /Paper/);

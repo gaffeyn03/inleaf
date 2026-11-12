@@ -69,7 +69,7 @@ const ZIP_PATH = '/plugins/dsh-inleaf/zip';
 const RAW_PATH = '/plugins/dsh-inleaf/raw';
 const runFile = promisify(execFile);
 const ASSET_DIR = fileURLToPath(new URL('./web/', import.meta.url));
-const VERSION = '0.8.2';
+const VERSION = '0.8.3';
 
 const DEFAULT_CONFIG = {
   compileTimeoutMs: 180_000,
@@ -197,18 +197,41 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
   let agents;
   let sessions;
   let workspaceRegistry;
-  const chatSessions = new Set();
+  const chatSessions = new Map();
   const agentChat =
     dependencies.chat ||
     createAgentChat({
       getAgents: () => agents,
       getSession: () => sessions,
+      getModel: (params) => selectedModel(params),
+      readSessionTitles: async (project) =>
+        (await readProjectSettings(project.path)).chatSessionTitles || {},
+      writeSessionTitle: async (project, id, title) => {
+        const settings = await readProjectSettings(project.path);
+        if (!settings.chatSessionTitles?.[id])
+          await writeProjectSettings(project.path, {
+            ...settings,
+            chatSessionTitles: { ...settings.chatSessionTitles, [id]: title },
+          });
+      },
+      readSessionIds: async (project) =>
+        (await readProjectSettings(project.path)).chatSessionIds || [],
       readSessionId: async (project) => (await readProjectSettings(project.path)).chatSessionId,
       writeSessionId: async (project, sessionId) => {
         const settings = await readProjectSettings(project.path);
-        await writeProjectSettings(project.path, { ...settings, chatSessionId: sessionId });
+        await writeProjectSettings(project.path, {
+          ...settings,
+          chatSessionId: sessionId,
+          chatSessionIds: [
+            ...new Set(
+              [sessionId, settings.chatSessionId, ...(settings.chatSessionIds || [])].filter(
+                Boolean,
+              ),
+            ),
+          ],
+        });
       },
-      onSession: (sessionId) => chatSessions.add(sessionId),
+      onSession: (sessionId, projectId) => chatSessions.set(sessionId, projectId),
     });
   ctx.effect(() => () => agentChat.dispose());
   ctx.effect(() => {
@@ -218,7 +241,11 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
       .then(async (projects) => {
         for (const project of projects) {
           const settings = await readProjectSettings(project.path).catch(() => ({}));
-          if (active && settings.chatSessionId) chatSessions.add(settings.chatSessionId);
+          if (active)
+            for (const id of [settings.chatSessionId, ...(settings.chatSessionIds || [])].filter(
+              Boolean,
+            ))
+              chatSessions.set(id, project.id);
         }
       })
       .catch(() => {});
@@ -232,8 +259,8 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
       return child.tools.guard((execution) => {
         const sessionId = execution.agent?.id;
         if (!sessionId || !chatSessions.has(sessionId)) return undefined;
-        if (execution.name === 'inleaf') return undefined;
-        return '这是 inleaf 论文对话会话，只允许使用 inleaf 工具；修改需由人在工作台审阅。';
+        if (['inleaf', 'web_search', 'web_fetch'].includes(execution.name)) return undefined;
+        return '这是 inleaf 论文对话会话，只允许读取论文、编译、提交 Diff 和检索来源；修改需由人在工作台审阅。';
       });
     }),
   );
@@ -361,6 +388,7 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
       agents?.get?.(sessionId)?.model?.current?.() ?? defaultModel?.currentSelection?.();
     return {
       engines: availableEngines(toolchain),
+      folderPicker: !!dependencies.pickDirectory,
       latexmk: toolchain.latexmk ?? null,
       tectonic: toolchain.tectonic ?? null,
       llm: llm !== undefined,
@@ -419,6 +447,7 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
       }
       return {
         ...result,
+        at: summary.at,
         pdfPath: undefined,
         pdfUrl:
           result.pdf === undefined
@@ -782,6 +811,10 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
           commentsRevision: revision + 1,
         });
         return { threads, revision: revision + 1 };
+      }
+      case 'pickDirectory': {
+        if (!dependencies.pickDirectory) throw new Error('请使用 DSH 的系统文件夹选择器');
+        return { path: await dependencies.pickDirectory() };
       }
       case 'models': {
         const providers = llm?.listProviders?.() || [];
@@ -1322,7 +1355,11 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
         }
       }
       case 'proposals': {
-        return { proposals: proposals.list(params.id) };
+        const record = await loadProject(params.id);
+        return {
+          proposals: proposals.list(params.id),
+          build: (await readProjectSettings(record.path)).lastCompile,
+        };
       }
       case 'proposal': {
         const proposal = proposals.get(params.proposalId);
@@ -1343,6 +1380,16 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
   }
 
   async function toolExecute(args, exec) {
+    const paperId = chatSessions.get(exec?.agent?.id);
+    if (paperId) {
+      if (
+        !['tree', 'read', 'compile', 'diagnostics', 'propose_edit', 'proposals'].includes(
+          args.action,
+        )
+      )
+        throw new Error('此操作不属于当前论文写作会话');
+      args = { ...args, projectId: paperId };
+    }
     const action = String(args.action ?? '');
     const record = async () => {
       if (typeof args.projectId === 'string' && args.projectId.length > 0)
@@ -1799,7 +1846,9 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
           },
           async execute(args, exec) {
             const project = args.projectId ?? (await registry.last())?.id ?? 'registry';
-            return await locked(project, () => toolExecute(args, exec));
+            const result = await locked(project, () => toolExecute(args, exec));
+            // DSH validates lossless JSON, including nested optional diagnostic fields.
+            return JSON.parse(JSON.stringify(result));
           },
         }),
       'inleaf: agent tool',
