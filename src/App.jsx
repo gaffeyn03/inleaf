@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import Editor from './Editor.jsx';
+import { compareProjectEntries } from '../lib/file-order.js';
 import Brand from './Brand.jsx';
 import { themes, getTheme, readTheme, saveTheme, themeVariables } from './themes.js';
 import Pdf from './Pdf.jsx';
@@ -1372,17 +1373,7 @@ export default function App({ ctx = {} }) {
     }
     folderRows.set(file.path, file);
   }
-  const rows = [...folderRows.values()].sort((a, b) => {
-    const first = a.path.split('/'),
-      second = b.path.split('/');
-    for (let i = 0; i < Math.min(first.length, second.length); i++) {
-      if (first[i] === second[i]) continue;
-      const aFolder = i < first.length - 1 || a.folder,
-        bFolder = i < second.length - 1 || b.folder;
-      return Number(bFolder) - Number(aFolder) || first[i].localeCompare(second[i]);
-    }
-    return first.length - second.length;
-  });
+  const rows = [...folderRows.values()].sort(compareProjectEntries);
 
   function renderAI() {
     const pendingProposals = proposals.filter((proposal) => proposal.files.length);
