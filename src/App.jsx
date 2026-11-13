@@ -146,6 +146,12 @@ export default function App({ ctx = {} }) {
   const [chatModels, setChatModels] = useState([]);
   const [chatModel, setChatModel] = useState('');
   const [chatEffort, setChatEffort] = useState('');
+  const restoredChatSelection = useRef('');
+  const [chatReasoning, setChatReasoning] = useState(null);
+  const [chatReasoningLoading, setChatReasoningLoading] = useState(false);
+  const chatEfforts = capabilities.assistant === 'dsh'
+    ? chatReasoning?.efforts || []
+    : (chatModels.find((model) => model.id === chatModel)?.efforts || []).map((id) => ({ id, name: id }));
   const [mobile, setMobile] = useState('source');
   const [ratio, setRatio] = useState(0.5);
   const [build, setBuild] = useState(null);
@@ -272,6 +278,20 @@ export default function App({ ctx = {} }) {
     };
   }, [project?.id, sidebarTab, capabilities.assistant]);
   useEffect(() => {
+    if (!chatModel || capabilities.assistant !== 'dsh') return;
+    let alive = true;
+    setChatReasoning(null);
+    setChatReasoningLoading(true);
+    // listModels returns summaries; reasoning controls live in resolved model metadata.
+    request('modelInfo', { model: JSON.parse(chatModel) })
+      .then((info) => {
+        if (alive) setChatReasoning(info?.reasoning || null);
+      })
+      .catch((error) => alive && setChatError('无法读取思考强度：' + error.message))
+      .finally(() => alive && setChatReasoningLoading(false));
+    return () => { alive = false; };
+  }, [chatModel, capabilities.assistant]);
+  useEffect(() => {
     if (!project || sidebarTab !== 'chats' || !capabilities.agent) return undefined;
     let alive = true;
     let chatPending = false;
@@ -287,6 +307,12 @@ export default function App({ ctx = {} }) {
           setChatFolder(result.chatFolder || '');
           setChatWorkspace(result.workspacePath || '');
           setConversationId(result.conversationId || '');
+          if (result.conversationId && typeof result.model === 'object' && result.model &&
+              restoredChatSelection.current !== result.conversationId) {
+            restoredChatSelection.current = result.conversationId;
+            setChatModel(JSON.stringify({ provider: result.model.provider, model: result.model.model }));
+            setChatEffort(result.model.reasoningEffort || '');
+          }
           setChatRunning(!!result.running);
           setChatError(result.error || '');
           if (result.models) {
@@ -445,6 +471,7 @@ export default function App({ ctx = {} }) {
     setChatFolder('');
     setConversationId('');
     setChatModels([]);
+    restoredChatSelection.current = '';
     setChatModel('');
     setChatEffort('');
     setFilter('');
@@ -840,11 +867,13 @@ export default function App({ ctx = {} }) {
     const result = await request('chatSession', { id: project.id, conversationId: id });
     setChatMessages(result.messages || []);
     setConversationId(result.conversationId);
+    restoredChatSelection.current = result.conversationId;
     setChatModel(
       typeof result.model === 'object'
         ? JSON.stringify({ provider: result.model.provider, model: result.model.model })
         : result.model || '',
     );
+    setChatEffort(result.model?.reasoningEffort || '');
     setChatError(result.error || '');
   }
   async function newChat() {
@@ -1478,21 +1507,22 @@ export default function App({ ctx = {} }) {
                   </option>
                 ))}
               </select>
-              {!!chatModels.find((model) => model.id === chatModel)?.efforts.length && (
+              {(capabilities.assistant === 'dsh' || chatEfforts.length > 0) && (
                 <select
-                  aria-label="推理等级"
+                  aria-label="思考强度"
                   value={chatEffort}
-                  disabled={chatRunning}
+                  disabled={chatRunning || chatReasoningLoading || !chatEfforts.length}
                   onChange={(event) => setChatEffort(event.target.value)}
                 >
-                  <option value="">默认</option>
-                  {chatModels
-                    .find((model) => model.id === chatModel)
-                    .efforts.map((effort) => (
-                      <option key={effort} value={effort}>
-                        {effort}
-                      </option>
-                    ))}
+                  <option value="">
+                    {chatReasoningLoading ? '加载思考强度…' : !chatEfforts.length ? '不支持调节' :
+                      `默认${chatReasoning?.defaultEffort ? ` · ${chatEfforts.find((e) => e.id === chatReasoning.defaultEffort)?.name || chatReasoning.defaultEffort}` : ''}`}
+                  </option>
+                  {chatEfforts.map((effort) => (
+                    <option key={effort.id} value={effort.id}>
+                      {effort.name || effort.id}
+                    </option>
+                  ))}
                 </select>
               )}
             </div>

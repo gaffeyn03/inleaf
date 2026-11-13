@@ -495,7 +495,9 @@ test('notes persist anchors, support deletion, and reject stale updates', async 
 });
 test('model catalog and explicit reasoning selection reach the generation call', async () => {
   assert.equal((await action('models')).providers[0].models[0].id, 'paper');
-  const model = { provider: 'test', model: 'paper', reasoningEffort: 'high' };
+  const info = await action('modelInfo', { model: { provider: 'test', model: 'paper' } });
+  assert.deepEqual(info.reasoning.efforts, [{ id: 'high', name: 'High' }]);
+  const model = { provider: 'test', model: 'paper', reasoningEffort: info.reasoning.efforts[0].id };
   const result = await action('aiPropose', {
     id,
     path: 'main.tex',

@@ -135,9 +135,10 @@ test('DSH uses a configured model, pins tools to the paper and preserves review-
     await h.finish();
     await h.chat.send(project, {
       instruction: '切换模型',
-      model: { provider: 'other', model: 'editor' },
+      model: { provider: 'other', model: 'editor', reasoningEffort: 'high' },
     });
     assert.equal(handle.agent.model.current().model, 'editor');
+    assert.equal(handle.agent.model.current().reasoningEffort, 'high');
     await h.chat.cancel(project);
     assert.equal((await h.chat.state(project)).running, false);
   } finally {
