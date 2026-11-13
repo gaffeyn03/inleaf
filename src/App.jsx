@@ -230,6 +230,7 @@ export default function App({ ctx = {} }) {
   const addFolderInput = useRef(null);
   const addParent = useRef('');
   const chatEnd = useRef(null);
+  const fileTabs = useRef(null);
   const timer = useRef(null);
   const doc = documents[active];
   const hasEditorConflict = Object.values(documents).some((document) => document.conflict);
@@ -1374,6 +1375,12 @@ export default function App({ ctx = {} }) {
     folderRows.set(file.path, file);
   }
   const rows = [...folderRows.values()].sort(compareProjectEntries);
+
+  useEffect(() => {
+    fileTabs.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({
+      block: 'nearest', inline: 'nearest',
+    });
+  }, [active]);
 
   function renderAI() {
     const pendingProposals = proposals.filter((proposal) => proposal.files.length);
@@ -2770,79 +2777,82 @@ export default function App({ ctx = {} }) {
           <section className="il-writing">
             <div className={`il-panes mobile-${mobile}`} ref={paneRef}>
               <section className="il-source" style={{ width: `${ratio * 100}%` }}>
-                <nav className="il-tabs">
-                  {Object.keys(documents).map((path) => (
-                    <div
-                      key={path}
-                      title={path}
-                      role="tab"
-                      tabIndex={0}
-                      aria-selected={active === path}
-                      className={`il-tab${active === path ? ' active' : ''}`}
-                      onClick={() => {
-                        setActive(path);
-                        setSelectedTreePath(path);
-                        setSelectedFolder(path.split('/').slice(0, -1).join('/'));
-                        setSelection(null);
-                      }}
-                      onDoubleClick={() => openRename(path)}
-                      onContextMenu={(event) => {
-                        event.preventDefault();
-                        openRename(path);
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === 'F2') {
-                          event.preventDefault();
-                          openRename(path);
-                        }
-                        if (event.key === 'Enter') {
+                <nav className="il-tabs" aria-label="编辑区工具栏">
+                  <div className="il-file-tabs" ref={fileTabs} role="tablist" aria-label="已打开文件">
+                    {Object.keys(documents).map((path) => (
+                      <div
+                        key={path}
+                        title={path}
+                        role="tab"
+                        tabIndex={0}
+                        aria-selected={active === path}
+                        className={`il-tab${active === path ? ' active' : ''}`}
+                        onClick={() => {
                           setActive(path);
                           setSelectedTreePath(path);
                           setSelectedFolder(path.split('/').slice(0, -1).join('/'));
-                        }
+                          setSelection(null);
+                        }}
+                        onDoubleClick={() => openRename(path)}
+                        onContextMenu={(event) => {
+                          event.preventDefault();
+                          openRename(path);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === 'F2') {
+                            event.preventDefault();
+                            openRename(path);
+                          }
+                          if (event.key === 'Enter') {
+                            setActive(path);
+                            setSelectedTreePath(path);
+                            setSelectedFolder(path.split('/').slice(0, -1).join('/'));
+                          }
+                        }}
+                      >
+                        <span className={`il-file-type ${documents[path].binary ? '' : 'tex'}`}>
+                          {path.split('.').at(-1)}
+                        </span>
+                        {path.split('/').at(-1)}
+                        {documents[path].dirty && <span className="il-dot" />}
+                        <button
+                          className="il-icon"
+                          aria-label={`关闭 ${path}`}
+                          onClick={safe((event) => closeFile(event, path))}
+                        >
+                          <Icon name="close" size={11} />
+                        </button>
+                      </div>
+                    ))}
+                    <button
+                      className="il-icon"
+                      style={{ alignSelf: 'center', marginLeft: 7 }}
+                      title="快速打开文件"
+                      onClick={() => {
+                        setQuery('');
+                        setModal('quick');
                       }}
                     >
-                      <span className={`il-file-type ${documents[path].binary ? '' : 'tex'}`}>
-                        {path.split('.').at(-1)}
-                      </span>
-                      {path.split('/').at(-1)}
-                      {documents[path].dirty && <span className="il-dot" />}
-                      <button
-                        className="il-icon"
-                        aria-label={`关闭 ${path}`}
-                        onClick={safe((event) => closeFile(event, path))}
-                      >
-                        <Icon name="close" size={11} />
-                      </button>
-                    </div>
-                  ))}
-                  <button
-                    className="il-icon"
-                    style={{ alignSelf: 'center', marginLeft: 7 }}
-                    title="快速打开文件"
-                    onClick={() => {
-                      setQuery('');
-                      setModal('quick');
-                    }}
-                  >
-                    <Icon name="plus" size={13} />
-                  </button>
-                  <div className="il-tabs-spacer" />
-                  <span className="il-save-status" role="status" aria-label="文件保存状态">
-                    {doc?.dirty ? '未保存' : '已保存'}
-                  </span>
+                      <Icon name="plus" size={13} />
+                    </button>
+                  </div>
+                  <div className="il-editor-actions">
+                    <span className="il-save-status" role="status" aria-label="文件保存状态">
+                      {doc?.dirty ? '未保存' : '已保存'}
+                    </span>
 
-                  <button
-                    className={`il-tools-toggle${mode === 'tools' ? ' active' : ''}`}
-                    aria-expanded={mode === 'tools'}
-                    onClick={() => {
-                      setMode(mode === 'tools' ? 'pdf' : 'tools');
-                      setMobile('preview');
-                    }}
-                  >
-                    {mode === 'tools' ? 'Close' : 'Tools'}
-                    <Icon name={mode === 'tools' ? 'close' : 'panel'} />
-                  </button>
+                    <button
+                      className={`il-tools-toggle${mode === 'tools' ? ' active' : ''}`}
+                      aria-expanded={mode === 'tools'}
+                      onClick={() => {
+                        setMode(mode === 'tools' ? 'pdf' : 'tools');
+                        setMobile('preview');
+                      }}
+                    >
+                      {mode === 'tools' ? 'Close' : 'Tools'}
+                      <Icon name={mode === 'tools' ? 'close' : 'panel'} />
+                    </button>
+                  </div>
                 </nav>
                 {doc?.conflict && (
                   <div className="il-banner">

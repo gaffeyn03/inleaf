@@ -346,7 +346,7 @@
   border-bottom: 1px solid var(--line);
   display: flex;
   align-items: stretch;
-  overflow-x: auto;
+  overflow: hidden;
   padding-left: 6px;
   background: var(--paper);
 }
@@ -1979,7 +1979,28 @@ html[data-platform='darwin'] .il-header {
   align-items: center;
   padding: 8px 12px;
   gap: 7px;
+  overflow: hidden;
+}
+.il-file-tabs {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  align-items: center;
+  gap: 7px;
   overflow-x: auto;
+}
+.il-file-tabs > * {
+  flex-shrink: 0;
+}
+.il-editor-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+}
+.il-editor-actions .il-save-status {
+  white-space: nowrap;
 }
 .il-tab {
   min-height: 39px;
@@ -1990,9 +2011,6 @@ html[data-platform='darwin'] .il-header {
 .il-tab.active {
   border: 1px solid var(--line) !important;
   background: var(--bg);
-}
-.il-tabs-spacer {
-  flex: 1;
 }
 .il-tools-toggle {
   flex: none;
