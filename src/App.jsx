@@ -414,6 +414,9 @@ export default function App({ ctx = {} }) {
 
   async function activate(payload) {
     setProject(payload.project);
+    try {
+      localStorage.setItem('inleaf.lastProject', payload.project.id);
+    } catch {}
     lastCompileAttempt.current = null;
     setEditRevision(0);
     try {
@@ -494,9 +497,14 @@ export default function App({ ctx = {} }) {
         if (!alive) return;
         setRecent(data.recent || []);
         setCapabilities(data.capabilities || {});
-        if (data.lastProjectId) {
+        let projectId = data.lastProjectId;
+        try {
+          const remembered = localStorage.getItem('inleaf.lastProject');
+          if ((data.recent || []).some((item) => item.id === remembered)) projectId = remembered;
+        } catch {}
+        if (projectId) {
           try {
-            const payload = await request('refresh', { id: data.lastProjectId });
+            const payload = await request('refresh', { id: projectId });
             if (alive) await activate(payload);
           } catch (error) {
             notify(error.message);
@@ -1518,6 +1526,31 @@ export default function App({ ctx = {} }) {
                     {item.path} · {item.reason}
                   </div>
                 ))}
+                <div className="il-proposal-actions">
+                  {proposal.files.length > 0 && (
+                    <>
+                      <Button
+                        primary
+                        icon="check"
+                        onClick={safe(() => applyProposal(proposal, false))}
+                        disabled={!!busy}
+                      >
+                        {mode === 'pdf' && build?.ok === false ? '应用所选并编译' : '应用所选片段'}
+                      </Button>
+                      <Button onClick={safe(() => applyProposal(proposal, true))} disabled={!!busy}>
+                        {mode === 'pdf' && build?.ok === false ? '全部应用并编译' : '全部应用'}
+                      </Button>
+                    </>
+                  )}
+                  <Button
+                    onClick={safe(async () => {
+                      await request('discardProposal', { proposalId: proposal.id, id: project.id });
+                      setProposals((prior) => prior.filter((item) => item.id !== proposal.id));
+                    })}
+                  >
+                    拒绝
+                  </Button>
+                </div>
                 {proposal.files.map((file) => (
                   <div className="il-diff-file" key={file.path}>
                     <div className="il-diff-file-head">
@@ -1561,31 +1594,6 @@ export default function App({ ctx = {} }) {
                     })}
                   </div>
                 ))}
-                <div className="il-proposal-actions">
-                  {proposal.files.length > 0 && (
-                    <>
-                      <Button
-                        primary
-                        icon="check"
-                        onClick={safe(() => applyProposal(proposal, false))}
-                        disabled={!!busy}
-                      >
-                        {mode === 'pdf' && build?.ok === false ? '应用所选并编译' : '应用所选片段'}
-                      </Button>
-                      <Button onClick={safe(() => applyProposal(proposal, true))} disabled={!!busy}>
-                        {mode === 'pdf' && build?.ok === false ? '全部应用并编译' : '全部应用'}
-                      </Button>
-                    </>
-                  )}
-                  <Button
-                    onClick={safe(async () => {
-                      await request('discardProposal', { proposalId: proposal.id, id: project.id });
-                      setProposals((prior) => prior.filter((item) => item.id !== proposal.id));
-                    })}
-                  >
-                    拒绝
-                  </Button>
-                </div>
               </section>
             ))}
       </div>

@@ -21,7 +21,7 @@ export async function createChatGPT({ projectPath, port = 0 }) {
   const opened = await nativeTool.execute({ action: 'open', path: root });
   const id = opened.data.project.id;
   const server = new McpServer(
-    { name: 'inleaf', version: '0.8.3' },
+    { name: 'inleaf', version: '0.8.4' },
     {
       instructions:
         'Use inleaf for the configured local LaTeX project. Read before editing. propose_edit only queues a Diff; the person applies it in the local workbench. Never claim a proposal has already been saved. Use ChatGPT search for research; verify sources before citing.',

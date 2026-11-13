@@ -69,7 +69,7 @@ const ZIP_PATH = '/plugins/dsh-inleaf/zip';
 const RAW_PATH = '/plugins/dsh-inleaf/raw';
 const runFile = promisify(execFile);
 const ASSET_DIR = fileURLToPath(new URL('./web/', import.meta.url));
-const VERSION = '0.8.3';
+const VERSION = '0.8.4';
 
 const DEFAULT_CONFIG = {
   compileTimeoutMs: 180_000,
