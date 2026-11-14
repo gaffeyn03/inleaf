@@ -1,6 +1,7 @@
 import { createAgentChat } from './lib/agent-chat.js';
 import { moveToSystemTrash } from './lib/system-trash.js';
 import { verifyCitation } from './lib/citations.js';
+import { createCitationWeb } from './lib/citation-web.js';
 import { createOverleafBridge } from './lib/overleaf.js';
 import { projectName, projectZipName, nameFromZip } from './lib/names.js';
 /**
@@ -186,6 +187,19 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
   let connection;
   let llm;
   let web;
+  let credentials;
+  ctx.inject(['credentials'], (child) =>
+    child.effect(() => {
+      credentials = child.credentials;
+      return () => { credentials = undefined; };
+    }),
+  );
+  const citationWeb = createCitationWeb({
+    getWeb: () => web,
+    getKey: async () =>
+      (await credentials?.resolve('DEEPSEEK_API_KEY'))?.value ||
+      ctx.get?.('launchEnvironment')?.get('DEEPSEEK_API_KEY')?.value || process.env.DEEPSEEK_API_KEY,
+  });
   ctx.inject(['web'], (child) =>
     child.effect(() => {
       web = child.web;
@@ -1270,12 +1284,12 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
         if (citationRuns.has(verificationId)) throw new Error('核验请求已在运行');
         const controller = new AbortController();
         citationRuns.set(verificationId, controller);
-        const timeout = setTimeout(() => controller.abort(), 90000);
-        const model = await selectedModel(params);
+        const timeout = setTimeout(() => controller.abort(), 180000);
         try {
+          const model = await selectedModel(params);
           return await verifyCitation({
             entry: params.entry,
-            web,
+            web: citationWeb,
             llm,
             model,
             signal: controller.signal,

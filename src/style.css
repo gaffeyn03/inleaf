@@ -2985,3 +2985,67 @@ html[data-platform='darwin'] .il-header {
     display: inline-flex;
   }
 }
+
+/* Find stays next to the source; only the optional replacement uses a second row. */
+.il-editor .cm-panels-top:has(.il-find) {
+  position: absolute;
+  top: 0;
+  right: 12px;
+  z-index: 30;
+  width: min(540px, calc(100% - 24px));
+  border: 0;
+  background: transparent;
+}
+.il-editor .cm-search.il-find {
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 0 0 8px 8px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 4px 14px #0002;
+  font: 14px/1.3 system-ui, sans-serif;
+}
+.il-find-row {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.il-find-row[hidden] { display: none; }
+.il-find-row + .il-find-row { margin-top: 5px; padding-left: 27px; }
+.il-find input {
+  flex: 1;
+  min-width: 45px;
+  width: 0;
+  height: 30px;
+  padding: 0 8px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  outline: none;
+}
+.il-find input:focus { border-color: var(--accent); }
+.il-find input[aria-invalid="true"] { border-color: var(--red); }
+.il-find button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 25px;
+  height: 28px;
+  padding: 0 4px;
+  background: transparent;
+  color: var(--ink);
+  font: 16px/1 system-ui, sans-serif;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.il-find button.il-find-option { font-size: 13px; }
+.il-find button:hover, .il-find button:focus-visible { background: var(--soft); }
+.il-find button[aria-pressed="true"] { color: var(--accent); background: var(--soft); border-color: var(--accent); }
+.il-find button:disabled { opacity: .35; cursor: default; }
+.il-find-count { flex: none; min-width: 44px; text-align: center; font-size: 12px; color: var(--muted); }
+.il-citation-model { display: flex; gap: 6px; margin-bottom: 10px; }
+.il-citation-model select:first-child { flex: 1; width: 0; min-width: 0; }
+.il-citation-model select:last-child:not(:first-child) { width: 90px; }

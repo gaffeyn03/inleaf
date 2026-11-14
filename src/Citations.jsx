@@ -10,7 +10,7 @@ function identity(entry) {
   return `${entry.path || '导入'}:${entry.key}`;
 }
 function fingerprint(entry) {
-  return JSON.stringify([entry.title, entry.author, entry.year, entry.doi]);
+  return JSON.stringify(entry);
 }
 
 export default function Citations({
@@ -22,6 +22,7 @@ export default function Citations({
   request,
   editorRef,
   notify,
+  defaultModel,
 }) {
   const [imported, setImported] = useState([]);
   const [selected, setSelected] = useState([]);
@@ -29,12 +30,83 @@ export default function Citations({
   const [results, setResults] = useState({});
   const [running, setRunning] = useState('');
   const [expanded, setExpanded] = useState(null);
+  const [models, setModels] = useState([]);
+  const [model, setModel] = useState('');
+  const [effort, setEffort] = useState('');
+  const [reasoning, setReasoning] = useState(null);
+  const [loadingModel, setLoadingModel] = useState(true);
+  const [modelError, setModelError] = useState('');
   const input = useRef(null);
   const cancelled = useRef(false);
   const currentRequest = useRef(null);
   const records = new Map(citations.map((entry) => [identity(entry), entry]));
   for (const entry of imported) records.set(identity(entry), entry);
   const entries = [...records.values()];
+  const visible = entries.filter((entry) =>
+    JSON.stringify(entry).toLowerCase().includes(query.toLowerCase()),
+  );
+  useEffect(() => {
+    let alive = true;
+    request('models')
+      .then(({ providers, errors }) => {
+        if (!alive) return;
+        const choices = providers.flatMap((provider) =>
+          provider.models.map((item) => ({
+            id: JSON.stringify({ provider: provider.id, model: item.id }),
+            name: `${item.name || item.id} · ${provider.name || provider.id}`,
+          })),
+        );
+        setModels(choices);
+        let saved;
+        try {
+          saved = JSON.parse(localStorage.getItem('inleaf.citationModel') || 'null');
+        } catch {}
+        const chosen =
+          choices.find((item) => item.id === saved?.model)?.id ||
+          choices.find((item) => {
+            const route = JSON.parse(item.id);
+            return item.id === defaultModel || `${route.provider}/${route.model}` === defaultModel;
+          })?.id ||
+          choices[0]?.id ||
+          '';
+        setModel(chosen);
+        setEffort(chosen === saved?.model ? saved.effort || '' : '');
+        if (!choices.length && errors?.length) setModelError(errors.join('；'));
+      })
+      .catch((error) => alive && setModelError(error.message))
+      .finally(() => alive && setLoadingModel(false));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  useEffect(() => {
+    let alive = true;
+    setReasoning(null);
+    setModelError('');
+    if (!model) {
+      setLoadingModel(false);
+      return;
+    }
+    setLoadingModel(true);
+    request('modelInfo', { model: JSON.parse(model) })
+      .then((info) => {
+        if (!alive) return;
+        setReasoning(info?.reasoning || null);
+        setEffort((prior) =>
+          info?.reasoning?.efforts.some((item) => item.id === prior) ? prior : '',
+        );
+      })
+      .catch((error) => alive && setModelError(error.message))
+      .finally(() => alive && setLoadingModel(false));
+    return () => {
+      alive = false;
+    };
+  }, [model]);
+  useEffect(() => {
+    try {
+      if (model) localStorage.setItem('inleaf.citationModel', JSON.stringify({ model, effort }));
+    } catch {}
+  }, [model, effort]);
   useEffect(
     () => () => {
       cancelled.current = true;
@@ -58,9 +130,12 @@ export default function Citations({
     setSelected(parsed.map(identity));
     notify(`已导入 ${parsed.length} 条文献`);
   }
-  async function verify() {
+  async function verify(keys = selected) {
     cancelled.current = false;
-    const chosen = entries.filter((entry) => selected.includes(identity(entry)));
+    const chosen = entries.filter((entry) => keys.includes(identity(entry)));
+    const target = model
+      ? { ...JSON.parse(model), ...(effort ? { reasoningEffort: effort } : {}) }
+      : undefined;
     try {
       for (const [index, entry] of chosen.entries()) {
         if (cancelled.current) break;
@@ -69,7 +144,12 @@ export default function Citations({
         const verificationId = crypto.randomUUID();
         currentRequest.current = verificationId;
         try {
-          const result = await request('verifyCitation', { id: projectId, verificationId, entry });
+          const result = await request('verifyCitation', {
+            id: projectId,
+            verificationId,
+            entry,
+            model: target,
+          });
           if (cancelled.current) break;
           setResults((prior) => ({
             ...prior,
@@ -113,6 +193,44 @@ export default function Citations({
         </div>
       </div>
       <div className="il-citation-controls">
+        <div className="il-citation-model">
+          <select
+            className="il-field"
+            aria-label="文献核验模型"
+            value={model}
+            disabled={!!running || !models.length}
+            onChange={(event) => {
+              setModel(event.target.value);
+              setEffort('');
+            }}
+          >
+            <option value="">
+              {loadingModel ? '正在读取模型…' : models.length ? '跟随当前会话' : '元数据核验'}
+            </option>
+            {models.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+          {reasoning?.efforts?.length > 0 && (
+            <select
+              className="il-field"
+              aria-label="文献核验思考强度"
+              value={effort}
+              disabled={!!running || loadingModel}
+              onChange={(event) => setEffort(event.target.value)}
+            >
+              <option value="">默认</option>
+              {reasoning.efforts.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name || item.id}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+        {modelError && <div className="il-notice error">{modelError}</div>}
         <input
           className="il-field"
           aria-label="搜索文献"
@@ -126,9 +244,15 @@ export default function Citations({
               type="checkbox"
               aria-label="选择全部文献"
               checked={
-                entries.length > 0 && entries.every((entry) => selected.includes(identity(entry)))
+                visible.length > 0 && visible.every((entry) => selected.includes(identity(entry)))
               }
-              onChange={(event) => setSelected(event.target.checked ? entries.map(identity) : [])}
+              onChange={(event) =>
+                setSelected((prior) =>
+                  event.target.checked
+                    ? [...new Set([...prior, ...visible.map(identity)])]
+                    : prior.filter((key) => !visible.some((entry) => identity(entry) === key)),
+                )
+              }
             />
             全选
           </label>
@@ -150,72 +274,85 @@ export default function Citations({
               </button>
             </>
           ) : (
-            <button className="il-btn primary" disabled={!selected.length} onClick={verify}>
+            <button
+              className="il-btn primary"
+              disabled={!selected.length || loadingModel || (!!model && !!modelError)}
+              onClick={() => verify()}
+            >
               核验所选 {selected.length || ''}
             </button>
           )}
         </div>
       </div>
       <div className="il-citation-list">
-        {entries
-          .filter((entry) => JSON.stringify(entry).toLowerCase().includes(query.toLowerCase()))
-          .map((entry) => {
-            const key = identity(entry);
-            const saved = results[key];
-            const result = saved?.fingerprint === fingerprint(entry) ? saved : null;
-            return (
-              <article className="il-citation-entry" key={key}>
-                <header>
-                  <input
-                    type="checkbox"
-                    aria-label={`选择文献 ${entry.key}`}
-                    checked={selected.includes(key)}
-                    onChange={(event) =>
-                      setSelected((prior) =>
-                        event.target.checked
-                          ? [...prior, key]
-                          : prior.filter((value) => value !== key),
-                      )
-                    }
-                  />
-                  <button
-                    className="il-citation-title"
-                    onClick={() => setExpanded(expanded === key ? null : key)}
-                  >
-                    <strong>{entry.title || entry.key}</strong>
-                    <small>
-                      {entry.author} {entry.year} · {entry.key}
-                    </small>
-                  </button>
-                  <span className={`il-verdict ${result?.status || ''}`}>
-                    {result?.error ? '核验失败' : labels[result?.status] || '待核验'}
-                  </span>
-                </header>
-                <div className="il-citation-entry-actions">
-                  <button
-                    className="il-btn text"
-                    onClick={() => {
-                      editorRef.current?.insert(`\\cite{${entry.key}}`);
-                    }}
-                  >
-                    插入引用
-                  </button>
-                  <a
-                    href={`https://scholar.google.com/scholar?q=${encodeURIComponent(entry.title || entry.doi || entry.key)}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    Google Scholar 复核
-                  </a>
-                </div>
-                {expanded === key && result && (
-                  <div className="il-citation-evidence">
-                    {result.error ? (
-                      <div className="il-notice error">{result.error}</div>
-                    ) : (
-                      <>
-                        <p>{result.reason}</p>
-                        {result.match?.doi && (
+        {visible.map((entry) => {
+          const key = identity(entry);
+          const saved = results[key];
+          const result = saved?.fingerprint === fingerprint(entry) ? saved : null;
+          return (
+            <article className="il-citation-entry" key={key}>
+              <header>
+                <input
+                  type="checkbox"
+                  aria-label={`选择文献 ${entry.key}`}
+                  checked={selected.includes(key)}
+                  onChange={(event) =>
+                    setSelected((prior) =>
+                      event.target.checked
+                        ? [...prior, key]
+                        : prior.filter((value) => value !== key),
+                    )
+                  }
+                />
+                <button
+                  className="il-citation-title"
+                  onClick={() => setExpanded(expanded === key ? null : key)}
+                >
+                  <strong>{entry.title || entry.key}</strong>
+                  <small>
+                    {entry.author} {entry.year} · {entry.key}
+                  </small>
+                </button>
+                <span className={`il-verdict ${result?.status || ''}`}>
+                  {result?.error ? '核验失败' : labels[result?.status] || '待核验'}
+                </span>
+              </header>
+              <div className="il-citation-entry-actions">
+                <button
+                  className="il-btn text"
+                  disabled={!!running || loadingModel || (!!model && !!modelError)}
+                  onClick={() => verify([key])}
+                >
+                  核验
+                </button>
+                <button
+                  className="il-btn text"
+                  onClick={() => {
+                    editorRef.current?.insert(`\\cite{${entry.key}}`);
+                  }}
+                >
+                  插入引用
+                </button>
+                <a
+                  href={`https://scholar.google.com/scholar?q=${encodeURIComponent(entry.title || entry.doi || entry.key)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Scholar
+                </a>
+              </div>
+              {expanded === key && result && (
+                <div className="il-citation-evidence">
+                  {result.error ? (
+                    <div className="il-notice error">{result.error}</div>
+                  ) : (
+                    <>
+                      <p>{result.reason}</p>
+                      {result.match?.doi &&
+                        (!result.analysis ||
+                          result.analysis.evidenceIndexes.some(
+                            (index) => result.sources[index]?.url === result.match.metadataUrl,
+                          )) && (
                           <a
                             className="il-doi-link"
                             href={result.match.url}
@@ -225,72 +362,86 @@ export default function Citations({
                             DOI · {result.match.doi}
                           </a>
                         )}
-                        {result.checks?.length > 0 && (
-                          <div className="il-evidence-table">
-                            <table>
-                              <thead>
-                                <tr>
-                                  <th>字段</th>
-                                  <th>BibTeX</th>
-                                  <th>来源记录</th>
+                      {result.checks?.length > 0 && (
+                        <div className="il-evidence-table">
+                          <table>
+                            <thead>
+                              <tr>
+                                <th>字段</th>
+                                <th>BibTeX</th>
+                                <th>检索记录</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {result.checks.map((check) => (
+                                <tr
+                                  key={check.field}
+                                  className={
+                                    check.match === false && result.status !== 'verified'
+                                      ? 'mismatch'
+                                      : ''
+                                  }
+                                >
+                                  <td>{check.field}</td>
+                                  <td>{check.submitted || '—'}</td>
+                                  <td>{check.found || '—'}</td>
                                 </tr>
-                              </thead>
-                              <tbody>
-                                {result.checks.map((check) => (
-                                  <tr
-                                    key={check.field}
-                                    className={check.match === false ? 'mismatch' : ''}
-                                  >
-                                    <td>{check.field}</td>
-                                    <td>{check.submitted || '—'}</td>
-                                    <td>{check.found || '—'}</td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        )}
-                        {result.analysis && (
-                          <div className="il-ai-evidence">
-                            <small>AI 分析 · {result.analysis.model}</small>
-                            <p>{result.analysis.summary}</p>
-                          </div>
-                        )}
-                        {result.sources?.length > 0 && (
-                          <div className="il-evidence-sources">
-                            {result.sources.map((source, index) => (
-                              <a
-                                href={source.url}
-                                key={`${source.url}:${index}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                              >
-                                [{index + 1}] {source.title}
-                                <small>{source.source}</small>
-                              </a>
-                            ))}
-                          </div>
-                        )}
-                        {result.errors?.length > 0 && (
-                          <details>
-                            <summary>部分检索未完成</summary>
-                            {result.errors.map((error, index) => (
-                              <p key={index}>
-                                {error.source} · {error.message}
-                              </p>
-                            ))}
-                          </details>
-                        )}
-                        <time className="il-muted">
-                          {new Date(result.checkedAt).toLocaleString('zh-CN')}
-                        </time>
-                      </>
-                    )}
-                  </div>
-                )}
-              </article>
-            );
-          })}
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                      {result.analysis && (
+                        <div className="il-ai-evidence">
+                          <small>
+                            模型判读 · {result.analysis.model}
+                            {result.analysis.reasoningEffort
+                              ? ` · ${result.analysis.reasoningEffort}`
+                              : ''}
+                          </small>
+                          <p>
+                            依据：
+                            {result.analysis.evidenceIndexes
+                              .map((index) => `[${index + 1}]`)
+                              .join(' ')}
+                          </p>
+                        </div>
+                      )}
+                      {result.sources?.length > 0 && (
+                        <div className="il-evidence-sources">
+                          {result.sources.map((source, index) => (
+                            <a
+                              href={source.url}
+                              key={`${source.url}:${index}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              [{index + 1}] {source.title}
+                              <small>{source.source}</small>
+                            </a>
+                          ))}
+                        </div>
+                      )}
+                      {result.errors?.length > 0 && (
+                        <details>
+                          <summary>部分检索未完成</summary>
+                          {result.errors.map((error, index) => (
+                            <p key={index}>
+                              {error.source} · {error.message}
+                            </p>
+                          ))}
+                        </details>
+                      )}
+                      <time className="il-muted">
+                        {new Date(result.checkedAt).toLocaleString('zh-CN')}
+                      </time>
+                    </>
+                  )}
+                </div>
+              )}
+            </article>
+          );
+        })}
         {!entries.length && <div className="il-empty-state">暂无文献</div>}
       </div>
       <input

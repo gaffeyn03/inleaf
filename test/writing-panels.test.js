@@ -57,49 +57,66 @@ test('reference verification requires matching metadata and detects an unrelated
   );
   assert.equal(compareCitation({ title: record.title }, [record]).status, 'unverified');
 });
-test('evidence comes from retrieval and a model verdict cannot override mismatched metadata', async () => {
-  const wrong = {
-    title: ['A Different Article'],
+test('selected model adjudicates version differences using retrieved publisher evidence', async () => {
+  const laterVersion = {
+    title: [record.title],
     DOI: record.doi,
-    author: [{ given: 'Another', family: 'Author' }],
-    published: { 'date-parts': [[2025]] },
+    author: record.authors,
+    published: { 'date-parts': [[1949]] },
   };
-  const fetcher = async (url) => ({
-    ok: true,
-    status: 200,
-    json: async () => ({ message: url.includes('?') ? { items: [wrong] } : wrong }),
-  });
-  const web = {
-    search: async () => ({
-      sources: [
-        { title: 'Publisher', url: 'https://example.org/record', snippet: 'Evidence' },
-        { url: 'javascript:alert(1)' },
-      ],
-    }),
-  };
-  const llm = {
-    async *stream() {
-      yield {
-        type: 'text-delta',
-        text: JSON.stringify({
-          summary: '模型声称已核实',
-          status: 'verified',
-          evidenceIndexes: [0, 999],
-        }),
-      };
-      yield { type: 'finish', reason: { kind: 'stop' } };
-    },
-  };
+  let requestedModel;
   const result = await verifyCitation({
     entry,
-    web,
-    llm,
-    model: { provider: 'test', model: 'test' },
-    fetcher,
+    model: { provider: 'chosen', model: 'reviewer', reasoningEffort: 'high' },
+    fetcher: async (url) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ message: url.includes('?') ? { items: [laterVersion] } : laterVersion }),
+    }),
+    web: {
+      search: async () => ({
+        sources: [
+          {
+            title: 'Publisher archive',
+            url: 'https://publisher.example/paper',
+            snippet: 'Original publication 1948; collected edition 1949.',
+          },
+          { url: 'javascript:alert(1)' },
+        ],
+      }),
+      fetch: async () => ({
+        title: 'Publisher archive',
+        content:
+          'Claude E. Shannon. A Mathematical Theory of Communication. 1948. Reprinted in 1949.',
+        provider: 'DeepSeek Fetch API',
+      }),
+    },
+    llm: {
+      async *stream(options) {
+        requestedModel = options;
+        const evidence = JSON.parse(options.messages[0].content[0].text).evidence;
+        const index = evidence.findIndex(
+          (source) => source.url === 'https://publisher.example/paper',
+        );
+        yield {
+          type: 'text-delta',
+          text: JSON.stringify({
+            summary: '出版社证实 1948 是原始版本，1949 是重印版，引用通过。',
+            status: 'verified',
+            evidenceIndexes: [index, 999],
+          }),
+        };
+        yield { type: 'finish', reason: { kind: 'stop' } };
+      },
+    },
   });
-  assert.equal(result.status, 'mismatch');
-  assert.equal(result.sources.length, 2);
-  assert.deepEqual(result.analysis.evidenceIndexes, [0]);
+  assert.equal(result.status, 'verified');
+  assert.equal(result.decisionBy, 'model');
+  assert.equal(result.analysis.model, 'chosen/reviewer');
+  assert.equal(requestedModel.reasoningEffort, 'high');
+  assert.equal(result.analysis.evidenceIndexes.length, 1);
+  assert.ok(result.sources[result.analysis.evidenceIndexes[0]].content.includes('Reprinted'));
+  assert.ok(result.checks.some((check) => check.field === '年份' && check.match === false));
 });
 test('retrieval failures stay unresolved and preserve the failure reason', async () => {
   const result = await verifyCitation({
@@ -176,5 +193,136 @@ test('same-title reprints cannot create a false hallucination verdict', () => {
   assert.equal(
     compareCitation({ ...entry, author: 'Shannon, James' }, [record]).status,
     'mismatch',
+  );
+});
+
+test('BibTeX author variants match initials, surname-first names, accents and omitted middle names', () => {
+  for (const author of [
+    'C. E. Shannon',
+    'Shannon C. E.',
+    'Shannon, C E',
+    'Claude Shannon',
+    'Shannon, CE',
+    'Shannon, Claude Elwood',
+  ]) {
+    assert.equal(compareCitation({ ...entry, author }, [record]).status, 'verified', author);
+  }
+  const multiple = {
+    ...record,
+    authors: [
+      { given: 'René', family: 'Descartes' },
+      { given: 'John', family: 'von Neumann' },
+    ],
+  };
+  assert.equal(
+    compareCitation({ ...entry, author: 'von Neumann, J. and Descartes Rene and others' }, [
+      multiple,
+    ]).status,
+    'verified',
+  );
+  assert.equal(
+    compareCitation({ ...entry, author: 'Shannon, James' }, [record]).status,
+    'mismatch',
+  );
+  assert.equal(
+    compareCitation({ ...entry, author: 'Shannon, C. and Shannon, C.' }, [record]).status,
+    'mismatch',
+  );
+});
+
+test('a model without valid evidence cannot manufacture a verified result', async () => {
+  let called = false;
+  const result = await verifyCitation({
+    entry: { title: 'Unrecorded paper' },
+    model: { provider: 'test', model: 'test' },
+    fetcher: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ message: { items: [] } }),
+    }),
+    web: { search: async () => ({ sources: [] }) },
+    llm: {
+      async *stream() {
+        called = true;
+        yield { type: 'text-delta', text: '{"status":"verified"}' };
+      },
+    },
+  });
+  assert.equal(called, false);
+  assert.equal(result.status, 'unverified');
+  const invalid = await verifyCitation({
+    entry,
+    model: { provider: 'test', model: 'test' },
+    fetcher: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ message: { items: [] } }),
+    }),
+    web: {
+      search: async () => ({
+        sources: [{ url: 'https://example.org/record', snippet: 'No match' }],
+      }),
+    },
+    llm: {
+      async *stream() {
+        yield {
+          type: 'text-delta',
+          text: '{"status":"verified","summary":"Claim without a source","evidenceIndexes":[999]}',
+        };
+        yield { type: 'finish', reason: { kind: 'stop' } };
+      },
+    },
+  });
+  assert.notEqual(invalid.status, 'verified');
+  assert.equal(invalid.analysis, null);
+  assert.ok(invalid.errors.some((error) => error.source === 'AI 判读'));
+});
+
+test('DOIs registered outside Crossref can be verified through DOI content negotiation', async () => {
+  const result = await verifyCitation({
+    entry,
+    fetcher: async (url, options) => {
+      if (url.startsWith('https://doi.org/')) {
+        assert.equal(options.headers.accept, 'application/vnd.citationstyles.csl+json');
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            title: record.title,
+            DOI: record.doi,
+            author: record.authors,
+            issued: { 'date-parts': [[1948]] },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: url.includes('?') ? 200 : 404,
+        json: async () => ({ message: { items: [] } }),
+      };
+    },
+  });
+  assert.equal(result.status, 'verified');
+  assert.equal(result.match.source, 'DOI 注册记录');
+});
+
+test('verification cancellation aborts before model adjudication', async () => {
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(
+    () =>
+      verifyCitation({
+        entry,
+        signal: controller.signal,
+        fetcher: async () => {
+          throw new Error('Aborted');
+        },
+        web: {
+          search: async () => {
+            throw new Error('Aborted');
+          },
+        },
+      }),
+    /取消或超时/,
   );
 });

@@ -2860,7 +2860,7 @@ export default function App({ ctx = {} }) {
                     <Button onClick={() => setModal('conflict')}>审阅</Button>
                   </div>
                 )}
-                {selection?.text && (
+                {selection?.text && !selection.searching && (
                   <div className="il-selection">
                     <span>选中 {selection.text.length} 个字符</span>
                     <div className="il-actions">
@@ -3034,6 +3034,9 @@ export default function App({ ctx = {} }) {
                 >
                   <Citations
                     key={project.id}
+                    defaultModel={
+                      capabilities.assistant === 'dsh' ? chatModel || capabilities.model : ''
+                    }
                     citations={symbols.citations}
                     selection={selection}
                     active={active}

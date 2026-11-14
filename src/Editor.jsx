@@ -29,7 +29,14 @@ import {
   HighlightStyle,
   StreamLanguage,
 } from '@codemirror/language';
-import { searchKeymap, highlightSelectionMatches, gotoLine } from '@codemirror/search';
+import {
+  search,
+  searchKeymap,
+  searchPanelOpen,
+  highlightSelectionMatches,
+  gotoLine,
+} from '@codemirror/search';
+import { createSearchPanel, openReplace } from './search-panel.js';
 import {
   autocompletion,
   completionKeymap,
@@ -156,6 +163,7 @@ export default function Editor({
         StreamLanguage.define(stex),
         closeBrackets(),
         highlightSelectionMatches(),
+        search({ top: true, createPanel: createSearchPanel }),
         appearance.current.of(settings()),
         editable.current.of(EditorView.editable.of(!disabled)),
         EditorView.contentAttributes.of({ 'aria-label': 'LaTeX 源码编辑器', spellcheck: 'false' }),
@@ -185,6 +193,7 @@ export default function Editor({
           { key: 'Mod-i', run: (view) => format(view, 'textit') },
           { key: 'Mod-u', run: (view) => changeCase(view, true) },
           { key: 'Mod-Shift-u', run: (view) => changeCase(view, false) },
+          { key: 'Mod-h', mac: 'Mod-Alt-f', run: openReplace },
           indentWithTab,
           ...closeBracketsKeymap,
           ...defaultKeymap,
@@ -241,6 +250,7 @@ export default function Editor({
               start: from,
               end: to,
               text: update.state.sliceDoc(from, to),
+              searching: searchPanelOpen(update.state),
               startLine: update.state.doc.lineAt(from).number,
               endLine: update.state.doc.lineAt(to).number,
             });

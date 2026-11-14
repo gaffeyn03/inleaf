@@ -29,8 +29,12 @@ inleaf 是 DeepSeek Harness（DSH）中的本地 LaTeX 写作工作台，借鉴 
 AI 生成的参考文献（参考文献编辑建议自行完成）可能看似完整，却存在虚构 DOI、题名拼接或作者年份不匹配，google scholar查找的也有时会有问题。inleaf 的文献面板让核验回到可追溯的来源：
 
 1. 从 BibTeX 选区、当前文件或外部 `.bib` 文件导入参考文献，勾选需要核验的条目。
-2. 通过 Crossref 与 DSH 内置搜索检索来源，核对 DOI、题名、作者和年份，并由当前模型辅助分析证据。
+2. 在文献页单独选择核验模型与思考强度；使用 DeepSeek Search/Fetch API、Crossref 和 DOI 注册记录搜索并读取来源，优先核对出版社、期刊或会议官方页面，Google Scholar 只是补充来源。
 3. 逐条查看“已核实”“信息不一致”“暂未核实”或“核验失败”的结果、字段对比和来源链接。
+
+模型结合来源给出最终结论，允许作者缩写、姓名顺序、中间名省略，以及有证据支持的预印本与正式发表版本差异；不会因为纯格式差异把真实文献留在“暂未核实”。每个 AI 结论都附带引用的来源编号。
+
+DeepSeek 新接口复用 DSH 凭据服务或启动环境中的 `DEEPSEEK_API_KEY`，密钥不进入网页或项目文件。没有可用密钥或接口暂不可用时自动回退到 DSH 已配置的网页服务；未配置模型时仍可执行元数据核验。接口说明见 [DeepSeek Search & Fetch](https://api-docs.deepseek.com/guides/search/)。
 
 **检索不到不等于文献虚构。** 核验用于发现疑似幻觉引用和书目信息错误，保留证据供作者判断。运行核验需要联网，所选书目信息会发送到相应检索服务及 DSH 配置的模型。
 
@@ -114,7 +118,7 @@ Node.js 22+。Host 入口是 `index.js`，React 界面在 `src/`，编译、合�
 
 inleaf brings an Overleaf- and Prism-inspired writing experience to a local LaTeX workbench inside DeepSeek Harness. Keep ordinary source files on your computer, edit alongside a live PDF preview, and use DSH's models for writing assistance with reviewable diffs. It includes formula previews, local versions and personal notes, six themes, and DSH's built-in Agent conversation for writing assistance.
 
-Check bibliography entries individually against Crossref and DSH search results, with source links and metadata comparisons to help identify potentially fabricated or incorrect references. Missing search results are not proof of fabrication.
+Choose a bibliography verification model and reasoning effort independently. inleaf retrieves Crossref and DOI metadata, searches and reads pages through DeepSeek's Search/Fetch APIs (falling back to DSH's web services), and prioritizes publisher, journal and conference records. The model makes the final evidence-backed decision, accepting normal author-name variations and supported publication-version differences. Results retain source links and field comparisons. Missing search results are not proof of fabrication.
 
 When collaboration is needed, export the project to Overleaf and save a baseline. Download the edited source ZIP afterward, preview a three-way comparison, resolve conflicts, and bring the changes back into your local project. This is an explicit ZIP round trip, not live background synchronization; notes are local to each workspace.
 
