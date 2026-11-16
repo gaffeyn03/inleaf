@@ -2993,6 +2993,7 @@ html[data-platform='darwin'] .il-header {
   right: 12px;
   z-index: 30;
   width: min(540px, calc(100% - 24px));
+  container: il-find-container / inline-size;
   border: 0;
   background: transparent;
 }
@@ -3046,6 +3047,21 @@ html[data-platform='darwin'] .il-header {
 .il-find button[aria-pressed="true"] { color: var(--accent); background: var(--soft); border-color: var(--accent); }
 .il-find button:disabled { opacity: .35; cursor: default; }
 .il-find-count { flex: none; min-width: 44px; text-align: center; font-size: 12px; color: var(--muted); }
+@container il-find-container (max-width: 430px) {
+  .il-find-row:first-child {
+    display: grid;
+    grid-template-columns: 25px minmax(0, 1fr) repeat(3, 25px);
+  }
+  .il-find-row:first-child input {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+  .il-find-row:first-child .il-find-count {
+    grid-column: 2;
+    justify-self: end;
+  }
+}
 .il-citation-model { display: flex; gap: 6px; margin-bottom: 10px; }
 .il-citation-model select:first-child { flex: 1; width: 0; min-width: 0; }
 .il-citation-model select:last-child:not(:first-child) { width: 90px; }
