@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/inleaf-white.svg">
-    <img src="assets/brand/inleaf-color.svg" width="100" alt="inleaf logo">
+    <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/40d5a676-db65-4b71-914d-c643f0ba4e21">
+    <img src="https://github.com/user-attachments/assets/ea12d65d-0a30-49ed-9e7d-a90b6b186531" width="100" alt="inleaf logo">
   </picture>
 </p>
 
@@ -14,7 +14,7 @@ inleaf 是 DeepSeek Harness（DSH）中的本地 LaTeX 写作工作台，借鉴 
 
 一个人写作时，专注本地；需要多人协作时，把项目交给 Overleaf，完成后再把修改带回来。
 
-![inleaf 写作工作台](docs/workspace.jpg)
+![inleaf 写作工作台](https://github.com/user-attachments/assets/55f63bec-88ac-4df5-8299-20b7b5fc2897)
 
 ## 写作所需，放在一起
 
