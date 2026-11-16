@@ -194,47 +194,54 @@ export default function Citations({
       </div>
       <div className="il-citation-controls">
         <div className="il-citation-model">
-          <select
-            className="il-field"
-            aria-label="文献核验模型"
-            value={model}
-            disabled={!!running || !models.length}
-            onChange={(event) => {
-              setModel(event.target.value);
-              setEffort('');
-            }}
-          >
-            <option value="">
-              {loadingModel ? '正在读取模型…' : models.length ? '跟随当前会话' : '元数据核验'}
-            </option>
-            {models.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-          {reasoning?.efforts?.length > 0 && (
+          <label>
+            <span className="il-tool-label">核验模型</span>
             <select
               className="il-field"
-              aria-label="文献核验思考强度"
-              value={effort}
-              disabled={!!running || loadingModel}
-              onChange={(event) => setEffort(event.target.value)}
+              aria-label="文献核验模型"
+              title={models.find((item) => item.id === model)?.name || '跟随当前会话'}
+              value={model}
+              disabled={!!running || !models.length}
+              onChange={(event) => {
+                setModel(event.target.value);
+                setEffort('');
+              }}
             >
-              <option value="">默认</option>
-              {reasoning.efforts.map((item) => (
+              <option value="">
+                {loadingModel ? '正在读取模型…' : models.length ? '跟随当前会话' : '元数据核验'}
+              </option>
+              {models.map((item) => (
                 <option key={item.id} value={item.id}>
-                  {item.name || item.id}
+                  {item.name}
                 </option>
               ))}
             </select>
+          </label>
+          {reasoning?.efforts?.length > 0 && (
+            <label>
+              <span className="il-tool-label">思考强度</span>
+              <select
+                className="il-field"
+                aria-label="文献核验思考强度"
+                value={effort}
+                disabled={!!running || loadingModel}
+                onChange={(event) => setEffort(event.target.value)}
+              >
+                <option value="">默认</option>
+                {reasoning.efforts.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name || item.id}
+                  </option>
+                ))}
+              </select>
+            </label>
           )}
         </div>
         {modelError && <div className="il-notice error">{modelError}</div>}
         <input
           className="il-field"
           aria-label="搜索文献"
-          placeholder="搜索文献"
+          placeholder="查找题名、作者或引用键…"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
@@ -290,7 +297,7 @@ export default function Citations({
           const saved = results[key];
           const result = saved?.fingerprint === fingerprint(entry) ? saved : null;
           return (
-            <article className="il-citation-entry" key={key}>
+            <article className="il-citation-entry il-tool-card" key={key}>
               <header>
                 <input
                   type="checkbox"
@@ -306,18 +313,24 @@ export default function Citations({
                 />
                 <button
                   className="il-citation-title"
+                  title={entry.title || entry.key}
+                  aria-expanded={expanded === key}
                   onClick={() => setExpanded(expanded === key ? null : key)}
                 >
-                  <strong>{entry.title || entry.key}</strong>
-                  <small>
-                    {entry.author} {entry.year} · {entry.key}
-                  </small>
+                  <span className="il-citation-heading">
+                    <strong>{entry.title || entry.key}</strong>
+                    <span className="il-citation-chevron" aria-hidden="true">
+                      ›
+                    </span>
+                  </span>
+                  {entry.author && <small className="il-citation-authors">{entry.author}</small>}
+                  <small>{[entry.year, entry.key].filter(Boolean).join(' · ')}</small>
                 </button>
+              </header>
+              <div className="il-citation-entry-actions">
                 <span className={`il-verdict ${result?.status || ''}`}>
                   {result?.error ? '核验失败' : labels[result?.status] || '待核验'}
                 </span>
-              </header>
-              <div className="il-citation-entry-actions">
                 <button
                   className="il-btn text"
                   disabled={!!running || loadingModel || (!!model && !!modelError)}
@@ -363,33 +376,36 @@ export default function Citations({
                           </a>
                         )}
                       {result.checks?.length > 0 && (
-                        <div className="il-evidence-table">
-                          <table>
-                            <thead>
-                              <tr>
-                                <th>字段</th>
-                                <th>BibTeX</th>
-                                <th>检索记录</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {result.checks.map((check) => (
-                                <tr
-                                  key={check.field}
-                                  className={
-                                    check.match === false && result.status !== 'verified'
-                                      ? 'mismatch'
-                                      : ''
-                                  }
-                                >
-                                  <td>{check.field}</td>
-                                  <td>{check.submitted || '—'}</td>
-                                  <td>{check.found || '—'}</td>
+                        <details className="il-evidence-section">
+                          <summary>字段对照</summary>
+                          <div className="il-evidence-table">
+                            <table>
+                              <thead>
+                                <tr>
+                                  <th>字段</th>
+                                  <th>BibTeX</th>
+                                  <th>检索记录</th>
                                 </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
+                              </thead>
+                              <tbody>
+                                {result.checks.map((check) => (
+                                  <tr
+                                    key={check.field}
+                                    className={
+                                      check.match === false && result.status !== 'verified'
+                                        ? 'mismatch'
+                                        : ''
+                                    }
+                                  >
+                                    <td>{check.field}</td>
+                                    <td>{check.submitted || '—'}</td>
+                                    <td>{check.found || '—'}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </details>
                       )}
                       {result.analysis && (
                         <div className="il-ai-evidence">
@@ -400,7 +416,7 @@ export default function Citations({
                               : ''}
                           </small>
                           <p>
-                            依据：
+                            依据来源{' '}
                             {result.analysis.evidenceIndexes
                               .map((index) => `[${index + 1}]`)
                               .join(' ')}
@@ -408,19 +424,24 @@ export default function Citations({
                         </div>
                       )}
                       {result.sources?.length > 0 && (
-                        <div className="il-evidence-sources">
-                          {result.sources.map((source, index) => (
-                            <a
-                              href={source.url}
-                              key={`${source.url}:${index}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                            >
-                              [{index + 1}] {source.title}
-                              <small>{source.source}</small>
-                            </a>
-                          ))}
-                        </div>
+                        <details className="il-evidence-section">
+                          <summary>
+                            来源 <span>{result.sources.length}</span>
+                          </summary>
+                          <div className="il-evidence-sources">
+                            {result.sources.map((source, index) => (
+                              <a
+                                href={source.url}
+                                key={`${source.url}:${index}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                [{index + 1}] {source.title}
+                                <small>{source.source}</small>
+                              </a>
+                            ))}
+                          </div>
+                        </details>
                       )}
                       {result.errors?.length > 0 && (
                         <details>
@@ -442,7 +463,8 @@ export default function Citations({
             </article>
           );
         })}
-        {!entries.length && <div className="il-empty-state">暂无文献</div>}
+        {!entries.length && <div className="il-panel-empty">暂无文献</div>}
+        {entries.length > 0 && !visible.length && <div className="il-panel-empty">没有匹配的文献</div>}
       </div>
       <input
         type="file"

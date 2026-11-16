@@ -1657,32 +1657,53 @@ html[data-platform='darwin'] .il-header {
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  background: var(--paper);
+  background: var(--panel);
+  container: il-citations / inline-size;
+}
+.il-citation-panel .il-panel-toolbar {
+  padding: 14px 16px 0;
+  border: 0;
+  background: transparent;
+  min-height: auto;
+}
+.il-citation-panel .il-panel-toolbar .il-actions {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.il-citation-panel .il-btn {
+  min-height: 32px;
+  font-size: 13px;
+  padding: 0 10px;
 }
 .il-citation-controls {
-  padding: 12px;
+  padding: 14px 16px 12px;
   border-bottom: 1px solid var(--line);
 }
+.il-citation-controls .il-field {
+  font-size: 14px;
+  min-height: 36px;
+}
 .il-citation-controls > .il-actions {
-  margin-top: 10px;
+  margin-top: 12px;
 }
 .il-citation-controls .il-check {
   align-items: center;
   font-size: 14px;
 }
 .il-citation-controls .il-btn {
-  min-height: 28px;
+  min-height: 32px;
   font-size: 13px;
 }
 .il-citation-list {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 0 13px 14px;
+  padding: 16px;
+  scrollbar-gutter: stable;
 }
 .il-citation-entry {
-  border-bottom: 1px solid var(--line);
-  padding: 13px 0;
+  padding: 16px;
+  margin-bottom: 12px;
 }
 .il-citation-entry > header {
   display: flex;
@@ -1699,23 +1720,56 @@ html[data-platform='darwin'] .il-header {
   flex: 1;
   min-width: 0;
   padding: 0;
-  line-height: 1.6;
+  line-height: 1.5;
+}
+.il-citation-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.il-citation-chevron {
+  flex: none;
+  color: var(--muted);
+  font-size: 22px;
+  line-height: 1;
+  transition: transform .15s;
+}
+.il-citation-title[aria-expanded='true'] .il-citation-chevron {
+  transform: rotate(90deg);
 }
 .il-citation-title strong {
-  display: block;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  flex: 1;
   font-size: 15px;
-  font-weight: 550;
+  font-weight: 600;
+}
+.il-citation-title[aria-expanded='true'] strong {
+  display: block;
 }
 .il-citation-title small {
   display: block;
   font-size: 13px;
   color: var(--muted);
-  margin-top: 4px;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+.il-citation-authors {
+  display: -webkit-box !important;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.il-citation-title[aria-expanded='true'] .il-citation-authors {
+  display: block !important;
 }
 .il-verdict {
   font-size: 12px;
-  padding: 3px 6px;
-  border-radius: 4px;
+  padding: 3px 7px;
+  border-radius: 5px;
   color: var(--muted);
   background: var(--bg);
   white-space: nowrap;
@@ -1735,14 +1789,21 @@ html[data-platform='darwin'] .il-header {
 .il-citation-entry-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  margin: 5px 0 0 17px;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 14px 0 0;
   font-size: 13px;
 }
+.il-citation-entry-actions .il-verdict {
+  margin-right: auto;
+}
 .il-citation-entry-actions .il-btn {
-  min-height: 24px;
+  min-height: 28px;
   font-size: 13px;
-  padding: 0 4px;
+  padding: 0 6px;
+}
+.il-citation-entry-actions a {
+  padding: 3px 6px;
 }
 .il-citation-entry-actions a,
 .il-evidence-sources a {
@@ -1756,7 +1817,10 @@ html[data-platform='darwin'] .il-header {
 .il-citation-evidence {
   font-size: 14px;
   line-height: 1.8;
-  padding: 5px 0 0 17px;
+  padding: 12px 0 0;
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
 }
 .il-citation-evidence p {
   margin: 8px 0;
@@ -1768,7 +1832,7 @@ html[data-platform='darwin'] .il-header {
 }
 .il-evidence-table table {
   border-collapse: collapse;
-  min-width: 330px;
+  table-layout: fixed;
   width: 100%;
   font-size: 13px;
 }
@@ -1779,7 +1843,12 @@ html[data-platform='darwin'] .il-header {
   text-align: left;
   vertical-align: top;
   overflow-wrap: anywhere;
-  max-width: 160px;
+}
+.il-evidence-table th:first-child {
+  width: 44px;
+}
+.il-evidence-table tr:last-child td {
+  border-bottom: 0;
 }
 .il-evidence-table th {
   background: var(--bg);
@@ -1798,6 +1867,11 @@ html[data-platform='darwin'] .il-header {
 .il-evidence-sources a {
   display: block;
   overflow-wrap: anywhere;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.il-evidence-sources a:last-child {
+  border-bottom: 0;
 }
 .il-evidence-sources small {
   display: block;
@@ -1805,9 +1879,8 @@ html[data-platform='darwin'] .il-header {
   font-size: 12px;
 }
 .il-ai-evidence {
-  border-left: 2px solid var(--line);
-  padding-left: 9px;
   margin: 12px 0;
+  line-height: 1.6;
 }
 .il-ai-evidence small {
   color: var(--muted);
@@ -1816,7 +1889,30 @@ html[data-platform='darwin'] .il-header {
 .il-citation-evidence details {
   color: var(--muted);
   font-size: 13px;
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+.il-citation-evidence summary {
+  cursor: pointer;
+  color: var(--ink);
+}
+.il-evidence-section summary span {
+  color: var(--muted);
+  margin-left: 4px;
+  font-size: 12px;
+}
+.il-evidence-section[open] > summary {
   margin-bottom: 10px;
+}
+.il-doi-link {
+  color: var(--accent);
+  font-size: 13px;
+  text-decoration: none;
+}
+.il-citation-evidence > time {
+  display: block;
+  margin-top: 8px;
+  font-size: 12px;
 }
 .il-preview-repair .il-proposal-actions .il-btn {
   font-size: 13px;
@@ -2022,7 +2118,7 @@ html[data-platform='darwin'] .il-header {
   display: flex;
   align-items: center;
   gap: 9px;
-  color: var(--green) !important;
+  color: var(--green);
   font-size: 15px;
 }
 .il-tools-toggle.active {
@@ -2161,35 +2257,88 @@ html[data-platform='darwin'] .il-header {
   color: var(--red);
 }
 .il-tools-tabs {
-  display: flex;
-  gap: 22px;
-  min-height: 62px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  min-height: 56px;
   flex: none;
   align-items: center;
-  padding: 0 22px;
+  padding: 10px 12px;
   border-bottom: 1px solid var(--line);
-  background: var(--sidebar);
-  overflow-x: auto;
+  background: var(--panel);
+}
+.il-tools-tabs > button {
+  padding: 8px 4px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  font-size: 14px;
+}
+.il-tools-tabs > button:hover {
+  color: var(--ink);
+  background: var(--bg);
+}
+.il-tools-tabs > button[aria-selected='true'] {
+  background: var(--paper);
+  border-color: var(--line);
+  box-shadow: 0 1px 2px #00000008;
+  font-weight: 550;
 }
 .il-project-tools {
-  padding: 24px;
+  padding: 20px 16px;
   overflow: auto;
   flex: 1;
   min-height: 0;
   background: var(--panel);
+  scrollbar-gutter: stable;
+}
+.il-tool-card {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.il-tool-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
 }
 .il-project-tools h2 {
-  margin: 0 0 24px;
-  font-size: 22px;
-  font-weight: 500;
+  margin: 0;
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+  font-size: 20px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+.il-tool-label {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 7px;
+}
+.il-project-location {
+  padding: 16px;
+  margin-bottom: 12px;
+}
+.il-project-location p {
+  margin: 0;
+  font: 13px/1.7 ui-monospace, monospace;
+  overflow-wrap: anywhere;
 }
 .il-project-facts {
+  margin: 0;
+  padding: 0 16px;
+  font-size: 14px;
+}
+.il-project-facts > div {
   display: grid;
-  grid-template-columns: 85px minmax(0, 1fr);
-  row-gap: 22px;
-  column-gap: 15px;
-  margin: 0 0 30px;
-  font-size: 15px;
+  grid-template-columns: 76px minmax(0,1fr);
+  gap: 12px;
+  padding: 14px 0;
+}
+.il-project-facts > div + div {
+  border-top: 1px solid var(--line);
 }
 .il-project-facts dt {
   color: var(--muted);
@@ -2197,31 +2346,44 @@ html[data-platform='darwin'] .il-header {
 .il-project-facts dd {
   margin: 0;
   overflow-wrap: anywhere;
+  text-align: right;
+}
+.il-fact-code {
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
 }
 .il-version-create {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 24px;
+  padding: 12px;
+  margin-bottom: 18px;
 }
 .il-version-create input {
   min-width: 0;
+  flex: 1 1 140px;
 }
 .il-version-list {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
 }
 .il-version-list article {
   display: flex;
   align-items: flex-start;
   flex-direction: column;
-  gap: 12px;
-  padding: 18px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--paper);
+  gap: 14px;
+  padding: 16px;
+}
+.il-version-description {
+  min-width: 0;
+}
+.il-version-list article > button {
+  align-self: flex-end;
 }
 .il-version-list strong {
+  display: block;
+  overflow-wrap: anywhere;
   font-size: 16px;
   font-weight: 500;
 }
@@ -2229,16 +2391,24 @@ html[data-platform='darwin'] .il-header {
   color: var(--muted);
   font-size: 13px;
 }
+.il-version-description > span {
+  display: block;
+  margin-top: 5px;
+}
 .il-comment-create {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  align-items: flex-start;
-  margin-bottom: 20px;
+  gap: 10px;
+  padding: 14px;
+  margin-bottom: 16px;
+}
+.il-note-create-actions {
+  display: flex;
+  justify-content: flex-end;
 }
 .il-comment-create textarea,
 .il-comment-thread textarea {
-  min-height: 75px;
+  min-height: 96px;
   width: 100%;
   font-size: 15px;
   resize: vertical;
@@ -2246,6 +2416,9 @@ html[data-platform='darwin'] .il-header {
 .il-comment-location {
   font-size: 13px;
   color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .il-project-tools blockquote {
   margin: 0;
@@ -2267,11 +2440,8 @@ html[data-platform='darwin'] .il-header {
   margin-bottom: 20px;
 }
 .il-comment-thread {
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 14px;
   padding: 16px;
-  margin-bottom: 18px;
+  margin-bottom: 12px;
 }
 .il-comment-thread.resolved {
   opacity: 0.7;
@@ -2281,12 +2451,14 @@ html[data-platform='darwin'] .il-header {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
 }
 .il-note-actions {
   display: flex;
   align-items: center;
   gap: 4px;
+  flex: none;
 }
 .il-note-edit {
   display: flex;
@@ -2300,9 +2472,14 @@ html[data-platform='darwin'] .il-header {
   text-align: left;
   font-size: 13px;
   color: var(--green) !important;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 120px;
 }
 .il-comment-message {
-  padding: 14px 0;
+  padding: 4px 0 0;
 }
 .il-comment-message + .il-comment-message {
   border-top: 1px solid var(--line);
@@ -2326,7 +2503,9 @@ html[data-platform='darwin'] .il-header {
 .il-panel-empty {
   font-size: 14px;
   color: var(--muted);
-  padding: 18px 0;
+  text-align: center;
+  margin: 0;
+  padding: 36px 12px;
 }
 .il-modal:has(.il-math-panel) {
   width: min(760px, 90vw);
@@ -2341,8 +2520,13 @@ html[data-platform='darwin'] .il-header {
   font-size: 15px;
 }
 .il-project-tools .il-btn {
-  min-height: 34px;
+  min-height: 32px;
   font-size: 14px;
+}
+.il-project-tools .il-note-actions .il-btn {
+  font-size: 13px;
+  min-height: 28px;
+  padding: 0 6px;
 }
 .il-mobile-chat {
   display: none;
@@ -3041,6 +3225,7 @@ html[data-platform='darwin'] .il-header {
   border: 1px solid transparent;
   border-radius: 4px;
   cursor: pointer;
+  white-space: nowrap;
 }
 .il-find button.il-find-option { font-size: 13px; }
 .il-find button:hover, .il-find button:focus-visible { background: var(--soft); }
@@ -3062,6 +3247,29 @@ html[data-platform='darwin'] .il-header {
     justify-self: end;
   }
 }
-.il-citation-model { display: flex; gap: 6px; margin-bottom: 10px; }
-.il-citation-model select:first-child { flex: 1; width: 0; min-width: 0; }
-.il-citation-model select:last-child:not(:first-child) { width: 90px; }
+.il-citation-model {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 100px;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.il-citation-model > label {
+  min-width: 0;
+}
+.il-citation-model > label:only-child {
+  grid-column: 1 / -1;
+}
+.il-citation-model select {
+  text-overflow: ellipsis;
+}
+@container il-citations (max-width: 360px) {
+  .il-citation-model {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .il-citation-entry-actions .il-verdict {
+    width: 100%;
+    margin-bottom: 4px;
+    background: transparent;
+    padding-left: 6px;
+  }
+}

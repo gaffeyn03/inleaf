@@ -89,28 +89,42 @@ export default function ProjectTools({
       )}
       {tab === 'info' && (
         <>
-          <h2>{project.name}</h2>
-          <dl className="il-project-facts">
-            <dt>位置</dt>
-            <dd>{project.path}</dd>
-            <dt>主文件</dt>
-            <dd>{project.mainFile || '未设置'}</dd>
-            <dt>文件</dt>
-            <dd>{tree.length}</dd>
-            <dt>编译引擎</dt>
-            <dd>{project.engine || '自动选择'}</dd>
-            <dt>当前模型</dt>
-            <dd>{capabilities.model || '未连接'}</dd>
+          <div className="il-tool-heading">
+            <h2>{project.name}</h2>
+            <button className="il-btn" onClick={settings}>
+              设置
+            </button>
+          </div>
+          <section className="il-tool-card il-project-location">
+            <span className="il-tool-label">项目位置</span>
+            <p>{project.path}</p>
+          </section>
+          <dl className="il-project-facts il-tool-card">
+            <div>
+              <dt>主文件</dt>
+              <dd className="il-fact-code">{project.mainFile || '未设置'}</dd>
+            </div>
+            <div>
+              <dt>项目文件</dt>
+              <dd>{tree.length} 个</dd>
+            </div>
+            <div>
+              <dt>编译引擎</dt>
+              <dd>
+                {!project.engine || project.engine === 'auto' ? '自动选择' : project.engine}
+              </dd>
+            </div>
+            <div>
+              <dt>当前模型</dt>
+              <dd>{capabilities.model || '未连接'}</dd>
+            </div>
           </dl>
-          <button className="il-btn" onClick={settings}>
-            项目设置
-          </button>
         </>
       )}
       {tab === 'versions' && (
         <>
           <form
-            className="il-version-create"
+            className="il-version-create il-tool-card"
             onSubmit={(event) => {
               event.preventDefault();
               run(async () => {
@@ -136,11 +150,13 @@ export default function ProjectTools({
           </form>
           <div className="il-version-list">
             {versions.map((version) => (
-              <article key={version.id}>
-                <strong>{version.label || '恢复点'}</strong>
-                <span>
-                  {date(version.createdAt)} · {version.files} 个文件
-                </span>
+              <article className="il-tool-card" key={version.id}>
+                <div className="il-version-description">
+                  <strong>{version.label || '恢复点'}</strong>
+                  <span>
+                    {date(version.createdAt)} · {version.files} 个文件
+                  </span>
+                </div>
                 <button
                   className="il-btn"
                   disabled={disabled}
@@ -155,7 +171,7 @@ export default function ProjectTools({
                     })
                   }
                 >
-                  查看差异 / 恢复
+                  查看差异 <span aria-hidden="true">→</span>
                 </button>
               </article>
             ))}
@@ -166,7 +182,7 @@ export default function ProjectTools({
       {tab === 'comments' && (
         <>
           <form
-            className="il-comment-create"
+            className="il-comment-create il-tool-card"
             onSubmit={(event) => {
               event.preventDefault();
               run(async () => {
@@ -185,7 +201,7 @@ export default function ProjectTools({
               });
             }}
           >
-            <span className="il-comment-location">
+            <span className="il-comment-location" title={active || '项目笔记'}>
               {active
                 ? `${active}${selection?.text ? ` · 第 ${selection.startLine} 行选区` : ''}`
                 : '项目笔记'}
@@ -199,17 +215,20 @@ export default function ProjectTools({
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
             />
-            <button className="il-btn primary" disabled={disabled || !draft.trim()}>
-              添加笔记
-            </button>
+            <div className="il-note-create-actions">
+              <button className="il-btn primary" disabled={disabled || !draft.trim()}>
+                添加笔记
+              </button>
+            </div>
           </form>
           <div className="il-note-list">
             {notes.map((note) => (
-              <article className="il-comment-thread" key={note.id}>
+              <article className="il-comment-thread il-tool-card" key={note.id}>
                 <header>
                   {note.anchor ? (
                     <button
                       className="il-comment-anchor"
+                      title={`${note.anchor.path} · 第 ${note.anchor.line} 行`}
                       onClick={() => run(() => openFile(note.anchor.path, note.anchor.line))}
                     >
                       {note.anchor.path} · {note.anchor.line}
