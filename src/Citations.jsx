@@ -29,7 +29,7 @@ export default function Citations({
   const [query, setQuery] = useState('');
   const [results, setResults] = useState({});
   const [running, setRunning] = useState('');
-  const [expanded, setExpanded] = useState(null);
+  const [disclosures, setDisclosures] = useState({});
   const [models, setModels] = useState([]);
   const [model, setModel] = useState('');
   const [effort, setEffort] = useState('');
@@ -130,6 +130,12 @@ export default function Citations({
     setSelected(parsed.map(identity));
     notify(`已导入 ${parsed.length} 条文献`);
   }
+  function setDisclosure(key, section, open) {
+    setDisclosures((prior) => {
+      if (!!prior[key]?.[section] === open) return prior;
+      return { ...prior, [key]: { ...prior[key], [section]: open } };
+    });
+  }
   async function verify(keys = selected) {
     cancelled.current = false;
     const chosen = entries.filter((entry) => keys.includes(identity(entry)));
@@ -155,7 +161,6 @@ export default function Citations({
             ...prior,
             [key]: { ...result, fingerprint: fingerprint(entry) },
           }));
-          setExpanded(key);
         } catch (error) {
           if (!cancelled.current)
             setResults((prior) => ({
@@ -296,6 +301,7 @@ export default function Citations({
           const key = identity(entry);
           const saved = results[key];
           const result = saved?.fingerprint === fingerprint(entry) ? saved : null;
+          const expanded = !!disclosures[key]?.entry;
           return (
             <article className="il-citation-entry il-tool-card" key={key}>
               <header>
@@ -314,8 +320,8 @@ export default function Citations({
                 <button
                   className="il-citation-title"
                   title={entry.title || entry.key}
-                  aria-expanded={expanded === key}
-                  onClick={() => setExpanded(expanded === key ? null : key)}
+                  aria-expanded={expanded}
+                  onClick={() => setDisclosure(key, 'entry', !expanded)}
                 >
                   <span className="il-citation-heading">
                     <strong>{entry.title || entry.key}</strong>
@@ -334,7 +340,10 @@ export default function Citations({
                 <button
                   className="il-btn text"
                   disabled={!!running || loadingModel || (!!model && !!modelError)}
-                  onClick={() => verify([key])}
+                  onClick={() => {
+                    setDisclosure(key, 'entry', true);
+                    verify([key]);
+                  }}
                 >
                   核验
                 </button>
@@ -354,7 +363,7 @@ export default function Citations({
                   Scholar
                 </a>
               </div>
-              {expanded === key && result && (
+              {expanded && result && (
                 <div className="il-citation-evidence">
                   {result.error ? (
                     <div className="il-notice error">{result.error}</div>
@@ -376,7 +385,11 @@ export default function Citations({
                           </a>
                         )}
                       {result.checks?.length > 0 && (
-                        <details className="il-evidence-section">
+                        <details
+                          className="il-evidence-section"
+                          open={!!disclosures[key]?.checks}
+                          onToggle={(event) => setDisclosure(key, 'checks', event.currentTarget.open)}
+                        >
                           <summary>字段对照</summary>
                           <div className="il-evidence-table">
                             <table>
@@ -424,7 +437,11 @@ export default function Citations({
                         </div>
                       )}
                       {result.sources?.length > 0 && (
-                        <details className="il-evidence-section">
+                        <details
+                          className="il-evidence-section"
+                          open={!!disclosures[key]?.sources}
+                          onToggle={(event) => setDisclosure(key, 'sources', event.currentTarget.open)}
+                        >
                           <summary>
                             来源 <span>{result.sources.length}</span>
                           </summary>
@@ -444,7 +461,10 @@ export default function Citations({
                         </details>
                       )}
                       {result.errors?.length > 0 && (
-                        <details>
+                        <details
+                          open={!!disclosures[key]?.errors}
+                          onToggle={(event) => setDisclosure(key, 'errors', event.currentTarget.open)}
+                        >
                           <summary>部分检索未完成</summary>
                           {result.errors.map((error, index) => (
                             <p key={index}>
