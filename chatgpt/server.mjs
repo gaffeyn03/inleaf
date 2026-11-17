@@ -6,7 +6,7 @@ import { realpath } from 'node:fs/promises';
 import { startStandalone } from '../standalone.js';
 
 /** The stdio connection grants access to exactly one locally configured project. */
-export async function createChatGPT({ projectPath, port = 0 }) {
+export async function createChatGPT({ projectPath, port = Number(process.env.INLEAF_PORT || 4399) }) {
   if (!projectPath) throw new Error('请先设置 INLEAF_PROJECT 为允许访问的论文目录');
   const root = await realpath(projectPath);
   let nativeTool;
@@ -105,7 +105,7 @@ export async function createChatGPT({ projectPath, port = 0 }) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const app = await createChatGPT({
     projectPath: process.env.INLEAF_PROJECT,
-    port: Number(process.env.INLEAF_PORT || 0),
+    port: Number(process.env.INLEAF_PORT || 4399),
   });
   console.error(`inleaf 工作台：${app.workbench.url}`);
   await app.server.connect(new StdioServerTransport());

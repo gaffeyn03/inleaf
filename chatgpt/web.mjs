@@ -10,7 +10,7 @@ const path = process.argv[2] || process.env.INLEAF_PROJECT;
 if (!path) throw new Error('用法：npm run chatgpt:web -- /absolute/path/to/paper');
 let nativeTool;
 const app = await startStandalone({
-  port: Number(process.env.INLEAF_PORT || 0),
+  port: Number(process.env.INLEAF_PORT || 4399),
   assistant: 'chatgpt',
   quiet: true,
   onTool: (tool) => {

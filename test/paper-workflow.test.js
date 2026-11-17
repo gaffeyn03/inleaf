@@ -38,7 +38,7 @@ At $p=1/2$, $H(p)=1$ bit. This example follows the definition in \cite{shannon19
     join(root, 'references.bib'),
     '@article{shannon1948,author={Claude E. Shannon},title={A Mathematical Theory of Communication},journal={Bell System Technical Journal},year={1948},volume={27},pages={379--423}}\n',
   );
-  const app = await createChatGPT({ projectPath: root });
+  const app = await createChatGPT({ projectPath: root, port: 0 });
   const client = new Client({ name: 'paper-rehearsal', version: '1.0.0' });
   const [local, remote] = InMemoryTransport.createLinkedPair();
   await app.server.connect(remote);

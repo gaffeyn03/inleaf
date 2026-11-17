@@ -95,15 +95,16 @@ export function startStandalone({
   server.on('close', () => {
     for (const dispose of disposers) Promise.resolve(dispose()).catch(() => {});
   });
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     server.listen(port, hostname, () => {
       address = `${hostname}:${server.address().port}`;
       if (!quiet) console.log(`inleaf http://${address}`);
       resolve({ server, url: `http://${address}` });
     });
     server.on('error', (error) => {
-      console.error(error.message);
-      process.exitCode = 1;
+      if (error.code === 'EADDRINUSE')
+        reject(new Error(`端口 ${port} 已被占用，请关闭已运行的工作台，或用 INLEAF_PORT 指定其他端口。`));
+      else reject(error);
     });
   });
 }
