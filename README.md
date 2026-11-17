@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/inleaf-white.svg">
-    <img src="assets/brand/inleaf-color.svg" width="88" alt="inleaf">
+    <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/05d8f517-60e8-41ff-ae38-3fe51617cf1c">
+    <img src="https://github.com/user-attachments/assets/64f7b4e0-c938-4d7b-b959-8d9e986b351d" width="88" alt="inleaf">
   </picture>
 </p>
 
@@ -12,13 +12,13 @@
 
 inleaf 是一个本地 LaTeX 写作工作台，支持 DeepSeek Harness（DSH）和 GPT / Codex。打开普通论文文件夹，在同一界面编辑源码、预览 PDF、与 Agent 对话。源文件保存在本机，日常编辑和编译可离线完成。
 
-![inleaf：左侧 Agent 对话、中间 LaTeX 编辑器、右侧 PDF 预览](docs/workspace.jpg)
+![当前工作台：文件树、LaTeX 编辑与本地 PDF 预览](https://github.com/user-attachments/assets/f43b55e5-824f-439c-a385-da03cbc2fc54)
 
 ## 功能
 
 | 功能          | 内容                                                                                   |
 | ------------- | -------------------------------------------------------------------------------------- |
-| 文件管理      | 系统文件夹选择器，新建文件和文件夹，导入、重命名、复制、剪切、粘贴、移到系统废纸篓     |
+| 文件管理      | 系统文件夹选择器，新建文件和文件夹，✓ / Enter 创建、× / Esc 取消，导入、重命名、复制、剪切、粘贴、移到系统废纸篓     |
 | 编辑器        | 多文件标签、语法高亮与补全、自动保存、搜索替换、跨文件搜索、章节大纲、常用快捷键       |
 | 编译预览      | 本地 LaTeX 编译、实时编译开关、PDF 缩放与 SyncTeX 双向定位，预览页内查看日志和修复错误 |
 | AI 写作       | 项目对话与历史、模型和思考强度选择，读取论文、解释公式、修改格式、润色和编译排错       |
@@ -27,6 +27,12 @@ inleaf 是一个本地 LaTeX 写作工作台，支持 DeepSeek Harness（DSH）�
 | Overleaf 协作 | 导出 ZIP 上传，下载 source ZIP 后导回，三方比较、处理冲突并更新本地项目                |
 | 写作工具      | 公式源码与渲染对照、版本快照、本地笔记、六种主题，可调整和收起左侧栏                   |
 | 资源预览      | 图片和 PDF 在中间文件标签打开，图片支持滚轮缩放与拖动平移                              |
+
+## Agent 对话
+
+在左侧“对话”中选择模型和思考强度，直接提问、查看历史或新建会话。Agent 可按需读取项目、解释公式、调整格式和编译排错，修改通过 Diff 确认。DSH 版连接宿主 Agent，GPT 版连接本机 Codex 账号。拖动边界调整侧栏宽度，左上角可整体收起。
+
+![当前对话界面：项目历史、模型选择、思考强度与聊天输入框](https://github.com/user-attachments/assets/cbf70679-67d6-434b-858c-7cd5b1822568)
 
 ## 逐条核验参考文献
 
@@ -38,7 +44,7 @@ inleaf 是一个本地 LaTeX 写作工作台，支持 DeepSeek Harness（DSH）�
 
 DSH 版可使用 DeepSeek Search / Fetch 或 DSH 网页服务，GPT 版使用 Codex 内置网页检索，也可复用 DeepSeek 接口。Google Scholar 是补充复核入口。检索不到来源不等于文献虚构，核验结论供作者复核。
 
-![文献面板：独立选择核验模型与思考强度，导入并逐条核验 BibTeX](docs/citations.jpg)
+![当前文献面板：独立模型与思考强度选择、核验结论和字段对照](https://github.com/user-attachments/assets/8403bb57-e32e-4d6a-83be-5363aba8f4c6)
 
 ## 与 Overleaf 往返协作
 
@@ -81,7 +87,7 @@ npm run setup:tex
 npm run chatgpt:web -- /absolute/path/to/paper
 ```
 
-打开 **http://127.0.0.1:4399**，可直接在工作台聊天、切换模型、查看历史、编译和审阅 Diff。Release 包已包含运行依赖和界面，配置 LaTeX 后可直接运行最后一条命令。
+打开 **[http://127.0.0.1:4399](http://127.0.0.1:4399)**，可直接在工作台聊天、切换模型、查看历史、编译和审阅 Diff。Release 包已包含运行依赖和界面，配置 LaTeX 后可直接运行最后一条命令。
 
 也可运行 `npm run chatgpt:install -- /absolute/path/to/paper`，在客户端聊天中选择本地插件。聊天工作目录可单独设置，原始会话由 Codex 管理。客户端侧栏项目归组仍可能需要手动调整。详见 [GPT / Codex 使用说明](chatgpt/README.md)。
 

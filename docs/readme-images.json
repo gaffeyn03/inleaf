@@ -1,0 +1,30 @@
+{
+  "updated": "2026-11-17",
+  "images": [
+    {
+      "file": "docs/workspace.jpg",
+      "url": "https://github.com/user-attachments/assets/f43b55e5-824f-439c-a385-da03cbc2fc54",
+      "sha256": "10d4692f4c63ac257faeb10a018b8b1f3098a24e9f585bdcbd4503e5aa99c1bf"
+    },
+    {
+      "file": "docs/chat.jpg",
+      "url": "https://github.com/user-attachments/assets/cbf70679-67d6-434b-858c-7cd5b1822568",
+      "sha256": "f835ef6902287dc2025225ce2252177c39d8bdf344e3872e602562aa4d25b153"
+    },
+    {
+      "file": "docs/citations.jpg",
+      "url": "https://github.com/user-attachments/assets/8403bb57-e32e-4d6a-83be-5363aba8f4c6",
+      "sha256": "4178ead7e38b10a8a8e1451e67f851fff5aa21c494cd94c7ff55d939cbba4ce9"
+    },
+    {
+      "file": "assets/brand/inleaf-color.png",
+      "url": "https://github.com/user-attachments/assets/64f7b4e0-c938-4d7b-b959-8d9e986b351d",
+      "sha256": "349d257091737d49eb78acb3c21f95b92733256178618aa24c4564c98a45a20d"
+    },
+    {
+      "file": "assets/brand/inleaf-white.png",
+      "url": "https://github.com/user-attachments/assets/05d8f517-60e8-41ff-ae38-3fe51617cf1c",
+      "sha256": "0de11de9eaf71ec6edd2242f4832590f48487aa67d2fb9de91ba6aef99bb9b89"
+    }
+  ]
+}
