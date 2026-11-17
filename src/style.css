@@ -3013,6 +3013,16 @@ html[data-platform='darwin'] .il-header {
   font-size: 12px;
   color: var(--muted);
 }
+.il-create-actions {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+.il-create-actions .il-icon {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
 .il-create-inline .il-create-error {
   color: var(--error);
 }

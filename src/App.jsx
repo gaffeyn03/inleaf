@@ -1310,6 +1310,7 @@ export default function App({ ctx = {} }) {
     }
   }
   function startCreate(kind) {
+    if (creationLock.current) return;
     setFileMenu(null);
     setSidebarCollapsed(false);
     setSidebarTab('files');
@@ -1323,6 +1324,11 @@ export default function App({ ctx = {} }) {
         ),
     );
     setCreating({ kind, parent: selectedFolder, name: '', pending: false, error: '' });
+  }
+  function cancelCreate() {
+    if (creationLock.current) return;
+    setCreating(null);
+    treeRef.current?.focus();
   }
   async function finishCreate(event) {
     event.preventDefault();
@@ -1681,6 +1687,12 @@ export default function App({ ctx = {} }) {
         className="il-create-inline"
         style={{ paddingLeft: 8 + (creating.parent ? creating.parent.split('/').length : 0) * 12 }}
         onSubmit={finishCreate}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape') return;
+          event.preventDefault();
+          event.stopPropagation();
+          cancelCreate();
+        }}
       >
         <div className="il-form-row">
           <Icon name={creating.kind === 'folder' ? 'folder' : 'file'} size={18} />
@@ -1695,13 +1707,28 @@ export default function App({ ctx = {} }) {
             value={creating.name}
             disabled={creating.pending}
             onChange={(event) => setCreating({ ...creating, name: event.target.value, error: '' })}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape' && !creating.pending) {
-                event.preventDefault();
-                setCreating(null);
-              }
-            }}
           />
+          <div className="il-create-actions">
+            <button
+              type="submit"
+              className="il-icon"
+              title="创建（Enter）"
+              aria-label={creating.kind === 'folder' ? '创建文件夹' : '创建文件'}
+              disabled={creating.pending || !creating.name.trim()}
+            >
+              <Icon name="check" size={15} />
+            </button>
+            <button
+              type="button"
+              className="il-icon"
+              title="取消（Esc）"
+              aria-label={creating.kind === 'folder' ? '取消新建文件夹' : '取消新建文件'}
+              disabled={creating.pending}
+              onClick={cancelCreate}
+            >
+              <Icon name="close" size={15} />
+            </button>
+          </div>
         </div>
         {!creating.error &&
           creating.kind === 'file' &&

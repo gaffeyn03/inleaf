@@ -83,18 +83,11 @@ export default function ImagePreview({ url, path, Icon }) {
       event.preventDefault();
       event.stopPropagation();
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? root.clientHeight : 1;
-      if (!event.ctrlKey && !event.metaKey) {
-        setPan((current) =>
-          constrainPan({
-            x: current.x - (event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX) * unit,
-            y: current.y - (event.shiftKey && !event.deltaX ? 0 : event.deltaY) * unit,
-          }),
-        );
-        return;
-      }
       const delta = event.deltaY * unit;
+      if (!delta) return;
+      const sensitivity = event.ctrlKey ? 0.01 : 0.002;
       zoomAt(
-        scaleRef.current * Math.exp(-Math.max(-100, Math.min(100, delta)) * 0.01),
+        scaleRef.current * Math.exp(-Math.max(-100, Math.min(100, delta)) * sensitivity),
         event.clientX,
         event.clientY,
       );
@@ -158,7 +151,7 @@ export default function ImagePreview({ url, path, Icon }) {
         tabIndex={0}
         role="region"
         aria-label={`图片预览 ${path}`}
-        title="⌘/Ctrl + 滚轮或双指捏合缩放 · 拖动查看 · 双击切换原始大小和适应窗口"
+        title="滚轮或双指捏合缩放 · 拖动查看 · 双击切换原始大小和适应窗口"
         onDoubleClick={() => (mode === 'fit' ? zoomAt(1) : fitWindow())}
         onKeyDown={(event) => {
           if (event.altKey || event.isComposing) return;
