@@ -4,6 +4,7 @@ import { compareProjectEntries } from '../lib/file-order.js';
 import Brand from './Brand.jsx';
 import { themes, getTheme, readTheme, saveTheme, themeVariables } from './themes.js';
 import Pdf from './Pdf.jsx';
+import ImagePreview from './ImagePreview.jsx';
 import MathPanel from './MathPanel.jsx';
 import Citations from './Citations.jsx';
 import ProjectTools from './ProjectTools.jsx';
@@ -2919,15 +2920,7 @@ export default function App({ ctx = {} }) {
                     {doc.kind === 'pdf' ? (
                       <Pdf key={doc.url} url={doc.url} Icon={Icon} />
                     ) : (
-                      <div className="il-image-preview">
-                        <img
-                          src={doc.url}
-                          alt={active}
-                          onError={() =>
-                            notify('此图片格式无法在浏览器中解码，请转换为 PNG、JPEG 或 WebP')
-                          }
-                        />
-                      </div>
+                      <ImagePreview key={doc.url} url={doc.url} path={active} Icon={Icon} />
                     )}
                   </div>
                 ) : doc ? (
