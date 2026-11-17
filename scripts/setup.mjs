@@ -81,6 +81,6 @@ if (args.has('--check')) {
         stdio: 'inherit',
       });
       console.log('已安装到 DSH desktop。请在插件页启用 inleaf；更新后重新打开工作台。');
-    } else console.log('独立模式已就绪。运行 npm start 后打开 http://127.0.0.1:3210。');
+    } else console.log('独立模式已就绪。运行 npm start 后打开 http://127.0.0.1:4399。');
   }
 }

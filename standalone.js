@@ -8,7 +8,7 @@ import { createCodexChat } from './lib/codex-chat.js';
 import { createCodexModels } from './lib/codex-models.js';
 
 export function startStandalone({
-  port = Number(process.env.PORT || 3210),
+  port = Number(process.env.INLEAF_PORT || process.env.PORT || 4399),
   hostname = '127.0.0.1',
   onTool,
   quiet = false,
@@ -103,7 +103,9 @@ export function startStandalone({
     });
     server.on('error', (error) => {
       if (error.code === 'EADDRINUSE')
-        reject(new Error(`端口 ${port} 已被占用，请关闭已运行的工作台，或用 INLEAF_PORT 指定其他端口。`));
+        reject(
+          new Error(`端口 ${port} 已被占用，请关闭已运行的工作台，或用 INLEAF_PORT 指定其他端口。`),
+        );
       else reject(error);
     });
   });
