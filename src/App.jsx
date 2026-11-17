@@ -3035,7 +3035,11 @@ export default function App({ ctx = {} }) {
                   <Citations
                     key={project.id}
                     defaultModel={
-                      capabilities.assistant === 'dsh' ? chatModel || capabilities.model : ''
+                      capabilities.assistant === 'dsh'
+                        ? chatModel || capabilities.model
+                        : chatModel
+                          ? JSON.stringify({ provider: 'codex', model: chatModel })
+                          : ''
                     }
                     citations={symbols.citations}
                     selection={selection}

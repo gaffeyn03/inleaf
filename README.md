@@ -99,6 +99,8 @@ npm start                              # http://127.0.0.1:3210
 
 需要支持 App Server 的 Codex CLI 或 ChatGPT 桌面客户端；普通网页聊天不能启动本机进程。喜欢在客户端聊天中使用的用户，也可选择 `npm run chatgpt:install -- /absolute/paper-folder` 安装本地插件。此版本未上架公开商店。
 
+ChatGPT 版共用相同的编辑器与 Tools 界面。文献页支持独立选择 Codex 模型及思考强度，通过内置网页检索与 Crossref、DOI 来源取得证据，再由模型给出核验结论；核验任务使用临时会话，论文聊天历史单独保留。
+
 [写作演练记录](docs/qa-writing-rehearsal.md) 覆盖分文件论文、公式、BibTeX、真实编译、Diff 确认与 ZIP 往返。
 
 [文件与安装验收](docs/qa-file-lifecycle.md) 记录新建、导入、重命名、复制、移动、系统废纸篓恢复，以及本地插件安装和 MCP 到工作台的验证结果。

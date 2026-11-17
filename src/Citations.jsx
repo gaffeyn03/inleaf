@@ -139,8 +139,9 @@ export default function Citations({
   async function verify(keys = selected) {
     cancelled.current = false;
     const chosen = entries.filter((entry) => keys.includes(identity(entry)));
-    const target = model
-      ? { ...JSON.parse(model), ...(effort ? { reasoningEffort: effort } : {}) }
+    const selectedRoute = model || (defaultModel?.startsWith('{') ? defaultModel : '');
+    const target = selectedRoute
+      ? { ...JSON.parse(selectedRoute), ...(effort ? { reasoningEffort: effort } : {}) }
       : undefined;
     try {
       for (const [index, entry] of chosen.entries()) {

@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { apply } from './index.js';
 import { createCodexChat } from './lib/codex-chat.js';
+import { createCodexModels } from './lib/codex-models.js';
 
 export function startStandalone({
   port = Number(process.env.PORT || 3210),
@@ -53,7 +54,18 @@ export function startStandalone({
     },
   };
   const chat = assistant === 'chatgpt' ? createCodexChat({ getTool: () => nativeTool }) : undefined;
-  apply(context, { assistant }, { chat, pickDirectory: createDirectoryPicker() });
+  const models = assistant === 'chatgpt' ? createCodexModels() : undefined;
+  if (models) disposers.push(() => models.dispose());
+  apply(
+    context,
+    { assistant },
+    {
+      chat,
+      llm: models,
+      citationWeb: models?.citationWeb,
+      pickDirectory: createDirectoryPicker(),
+    },
+  );
   const server = createServer(async (request, response) => {
     try {
       if (request.headers.host !== address) {

@@ -70,7 +70,7 @@ const ZIP_PATH = '/plugins/dsh-inleaf/zip';
 const RAW_PATH = '/plugins/dsh-inleaf/raw';
 const runFile = promisify(execFile);
 const ASSET_DIR = fileURLToPath(new URL('./web/', import.meta.url));
-const VERSION = '0.8.4';
+const VERSION = '0.8.5';
 
 const DEFAULT_CONFIG = {
   compileTimeoutMs: 180_000,
@@ -185,20 +185,24 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
   const lastCompile = new Map();
   const compileLocks = new Map();
   let connection;
-  let llm;
+  let llm = dependencies.llm;
   let web;
   let credentials;
   ctx.inject(['credentials'], (child) =>
     child.effect(() => {
       credentials = child.credentials;
-      return () => { credentials = undefined; };
+      return () => {
+        credentials = undefined;
+      };
     }),
   );
+  const citationKey = async () =>
+    (await credentials?.resolve('DEEPSEEK_API_KEY'))?.value ||
+    ctx.get?.('launchEnvironment')?.get('DEEPSEEK_API_KEY')?.value ||
+    process.env.DEEPSEEK_API_KEY;
   const citationWeb = createCitationWeb({
     getWeb: () => web,
-    getKey: async () =>
-      (await credentials?.resolve('DEEPSEEK_API_KEY'))?.value ||
-      ctx.get?.('launchEnvironment')?.get('DEEPSEEK_API_KEY')?.value || process.env.DEEPSEEK_API_KEY,
+    getKey: citationKey,
   });
   ctx.inject(['web'], (child) =>
     child.effect(() => {
@@ -408,7 +412,7 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
       llm: llm !== undefined,
       agent: agents !== undefined || !!dependencies.chat,
       assistant: config.assistant || 'dsh',
-      citationSearch: typeof web?.search === 'function',
+      citationSearch: typeof web?.search === 'function' || !!dependencies.citationWeb,
       model: selection === undefined ? null : `${selection.provider}/${selection.model}`,
     };
   }
@@ -416,12 +420,14 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
   async function selectedModel(params) {
     if (!params.model)
       return (
-        agents?.get?.(params.sessionId)?.model?.current?.() ?? defaultModel?.currentSelection?.()
+        agents?.get?.(params.sessionId)?.model?.current?.() ??
+        defaultModel?.currentSelection?.() ??
+        llm?.defaultSelection?.()
       );
     const { provider, model, reasoningEffort } = params.model;
     if (typeof provider !== 'string' || typeof model !== 'string' || !provider || !model)
       throw new Error('请选择可用的模型');
-    if (!llm?.resolveModelInfo) throw new Error('DSH 模型服务不可用');
+    if (!llm?.resolveModelInfo) throw new Error('模型服务不可用');
     const info = await llm.resolveModelInfo(provider, model);
     if (reasoningEffort && !info.reasoning?.efforts.some((item) => item.id === reasoningEffort))
       throw new Error('此模型不支持所选推理等级');
@@ -1284,14 +1290,22 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
         if (citationRuns.has(verificationId)) throw new Error('核验请求已在运行');
         const controller = new AbortController();
         citationRuns.set(verificationId, controller);
-        const timeout = setTimeout(() => controller.abort(), 180000);
+        const timeout = setTimeout(() => controller.abort(), dependencies.citationWeb ? 300000 : 180000);
         try {
           const model = await selectedModel(params);
+          const fallbackWeb = dependencies.citationWeb?.({
+            entry: params.entry,
+            model,
+            signal: controller.signal,
+          });
           return await verifyCitation({
             entry: params.entry,
-            web: citationWeb,
+            web: fallbackWeb
+              ? createCitationWeb({ getKey: citationKey, getWeb: () => fallbackWeb })
+              : citationWeb,
             llm,
             model,
+            retrievalTimeoutMs: fallbackWeb ? 90000 : 20000,
             signal: controller.signal,
           });
         } finally {
