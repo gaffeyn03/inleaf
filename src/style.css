@@ -1282,6 +1282,9 @@ html[data-platform='darwin'] .il-header {
 .il-header > .il-actions {
   gap: 7px;
 }
+.il-sidebar-toggle {
+  margin-right: auto;
+}
 .il-header .il-btn {
   min-height: 29px;
 }

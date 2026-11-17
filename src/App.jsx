@@ -127,8 +127,6 @@ export default function App({ ctx = {} }) {
   const [symbols, setSymbols] = useState({ headings: [], citations: [], labels: [] });
   const [mode, setMode] = useState('pdf');
   const [sidebarTab, setSidebarTab] = useState('files');
-  const sidebarExpandRef = useRef(null);
-  const sidebarCollapseRef = useRef(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
       const saved = localStorage.getItem('inleaf.sidebarCollapsed');
@@ -2552,23 +2550,22 @@ export default function App({ ctx = {} }) {
       )}
       {busy && <div className="il-progress" />}
       <header className="il-header">
+        {project && (
+          <button
+            className="il-icon il-sidebar-toggle"
+            title={sidebarCollapsed ? '展开左侧栏' : '收起左侧栏'}
+            aria-label={sidebarCollapsed ? '展开左侧栏' : '收起左侧栏'}
+            aria-expanded={!sidebarCollapsed}
+            aria-controls="inleaf-project-sidebar"
+            onClick={() => {
+              setSidebarCollapsed((value) => !value);
+              setFileMenu(null);
+            }}
+          >
+            <Icon name="panel" size={18} />
+          </button>
+        )}
         <div className="il-actions">
-          {project && sidebarCollapsed && (
-            <button
-              className="il-icon"
-              ref={sidebarExpandRef}
-              title="展开左侧栏"
-              aria-label="展开左侧栏"
-              aria-expanded={false}
-              aria-controls="inleaf-project-sidebar"
-              onClick={() => {
-                setSidebarCollapsed(false);
-                requestAnimationFrame(() => sidebarCollapseRef.current?.focus());
-              }}
-            >
-              <Icon name="panel" size={18} />
-            </button>
-          )}
           <button className="il-icon" title="打开项目" onClick={safe(openFolder)} disabled={!!busy}>
             <Icon name="folder" size={17} />
           </button>
@@ -2615,21 +2612,6 @@ export default function App({ ctx = {} }) {
                 onClick={() => setSidebarTab('chats')}
               >
                 对话
-              </button>
-              <button
-                className="il-icon"
-                ref={sidebarCollapseRef}
-                title="收起左侧栏"
-                aria-label="收起左侧栏"
-                aria-expanded={true}
-                aria-controls="inleaf-project-sidebar"
-                onClick={() => {
-                  setSidebarCollapsed(true);
-                  setFileMenu(null);
-                  requestAnimationFrame(() => sidebarExpandRef.current?.focus());
-                }}
-              >
-                <Icon name="panel" size={18} />
               </button>
             </div>
             {sidebarTab === 'files' ? (
