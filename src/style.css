@@ -2528,9 +2528,6 @@ html[data-platform='darwin'] .il-header {
   min-height: 28px;
   padding: 0 6px;
 }
-.il-mobile-chat {
-  display: none;
-}
 @media (max-width: 1150px) and (min-width: 761px) {
   .il-explorer {
     width: 230px;
@@ -2555,10 +2552,7 @@ html[data-platform='darwin'] .il-header {
   }
 }
 @media (max-width: 760px) {
-  .il-mobile-chat {
-    display: inline-grid;
-  }
-  .il.sidebar-chats .il-explorer {
+  .il .il-explorer:not([hidden]) {
     display: flex;
     position: absolute;
     top: 58px;
@@ -3105,6 +3099,10 @@ html[data-platform='darwin'] .il-header {
 .il-sidebar-resizer:hover,
 .il-sidebar-resizer:focus-visible {
   background: var(--accent);
+}
+.il .il-explorer[hidden],
+.il .il-sidebar-resizer[hidden] {
+  display: none;
 }
 .il-chat-history {
   padding: 0 12px 10px;

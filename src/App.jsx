@@ -127,6 +127,20 @@ export default function App({ ctx = {} }) {
   const [symbols, setSymbols] = useState({ headings: [], citations: [], labels: [] });
   const [mode, setMode] = useState('pdf');
   const [sidebarTab, setSidebarTab] = useState('files');
+  const sidebarExpandRef = useRef(null);
+  const sidebarCollapseRef = useRef(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      const saved = localStorage.getItem('inleaf.sidebarCollapsed');
+      if (saved !== null) return saved === 'true';
+    } catch {}
+    return window.matchMedia('(max-width: 760px)').matches;
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('inleaf.sidebarCollapsed', String(sidebarCollapsed));
+    } catch {}
+  }, [sidebarCollapsed]);
   const [toolTab, setToolTab] = useState('info');
   const [chatMessages, setChatMessages] = useState([]);
   const [chatRunning, setChatRunning] = useState(false);
@@ -893,6 +907,7 @@ export default function App({ ctx = {} }) {
       setChatInput('');
       setChatRunning(false);
       setSidebarTab('chats');
+      setSidebarCollapsed(false);
     } catch (error) {
       setChatError(error.message);
     } finally {
@@ -925,6 +940,7 @@ export default function App({ ctx = {} }) {
     }
   }
   async function propose(options = {}) {
+    setSidebarCollapsed(false);
     const task = String(options.instruction ?? '').trim();
     if (!task) {
       setSidebarTab('chats');
@@ -1296,6 +1312,7 @@ export default function App({ ctx = {} }) {
   }
   function startCreate(kind) {
     setFileMenu(null);
+    setSidebarCollapsed(false);
     setSidebarTab('files');
     setFilter('');
     setCollapsed(
@@ -1402,6 +1419,15 @@ export default function App({ ctx = {} }) {
               </option>
             ))}
           </select>
+          <button
+            className="il-icon"
+            title={capabilities.assistant === 'chatgpt' ? '新建论文对话' : '新建 DSH 对话'}
+            aria-label="新建对话"
+            onClick={() => newChat()}
+            disabled={!!busy || chatRunning || !capabilities.agent}
+          >
+            <Icon name="plus" />
+          </button>
           {capabilities.assistant !== 'chatgpt' && (
             <button
               className="il-icon"
@@ -2527,13 +2553,20 @@ export default function App({ ctx = {} }) {
       {busy && <div className="il-progress" />}
       <header className="il-header">
         <div className="il-actions">
-          {project && (
+          {project && sidebarCollapsed && (
             <button
-              className="il-icon il-mobile-chat"
-              title="切换聊天侧栏"
-              onClick={() => setSidebarTab(sidebarTab === 'chats' ? 'files' : 'chats')}
+              className="il-icon"
+              ref={sidebarExpandRef}
+              title="展开左侧栏"
+              aria-label="展开左侧栏"
+              aria-expanded={false}
+              aria-controls="inleaf-project-sidebar"
+              onClick={() => {
+                setSidebarCollapsed(false);
+                requestAnimationFrame(() => sidebarCollapseRef.current?.focus());
+              }}
             >
-              <Icon name="spark" />
+              <Icon name="panel" size={18} />
             </button>
           )}
           <button className="il-icon" title="打开项目" onClick={safe(openFolder)} disabled={!!busy}>
@@ -2562,7 +2595,12 @@ export default function App({ ctx = {} }) {
       </header>
       {project ? (
         <div className="il-workspace">
-          <aside className="il-explorer" style={{ width: sidebarWidth }}>
+          <aside
+            id="inleaf-project-sidebar"
+            className="il-explorer"
+            hidden={sidebarCollapsed}
+            style={{ width: sidebarWidth }}
+          >
             <div className="il-sidebar-tabs" role="tablist" aria-label="项目侧栏">
               <button
                 role="tab"
@@ -2580,11 +2618,18 @@ export default function App({ ctx = {} }) {
               </button>
               <button
                 className="il-icon"
-                title={capabilities.assistant === 'chatgpt' ? '新建论文对话' : '新建 DSH 对话'}
-                onClick={() => newChat()}
-                disabled={!!busy || chatRunning || !capabilities.agent}
+                ref={sidebarCollapseRef}
+                title="收起左侧栏"
+                aria-label="收起左侧栏"
+                aria-expanded={true}
+                aria-controls="inleaf-project-sidebar"
+                onClick={() => {
+                  setSidebarCollapsed(true);
+                  setFileMenu(null);
+                  requestAnimationFrame(() => sidebarExpandRef.current?.focus());
+                }}
               >
-                <Icon name="plus" />
+                <Icon name="panel" size={18} />
               </button>
             </div>
             {sidebarTab === 'files' ? (
@@ -2753,6 +2798,7 @@ export default function App({ ctx = {} }) {
           </aside>
           <div
             className="il-sidebar-resizer"
+            hidden={sidebarCollapsed}
             role="separator"
             aria-label="调整侧栏宽度"
             aria-orientation="vertical"
