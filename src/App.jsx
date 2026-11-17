@@ -2842,7 +2842,7 @@ export default function App({ ctx = {} }) {
                         <span className={`il-file-type ${documents[path].binary ? '' : 'tex'}`}>
                           {path.split('.').at(-1)}
                         </span>
-                        {path.split('/').at(-1)}
+                        <span className="il-tab-name">{path.split('/').at(-1)}</span>
                         {documents[path].dirty && <span className="il-dot" />}
                         <button
                           className="il-icon"

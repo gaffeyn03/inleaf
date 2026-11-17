@@ -2073,10 +2073,10 @@ html[data-platform='darwin'] .il-header {
   margin: 0;
 }
 .il-tabs {
-  min-height: 62px;
-  height: 62px;
+  min-height: 54px;
+  height: 54px;
   align-items: center;
-  padding: 8px 12px;
+  padding: 6px 10px;
   gap: 7px;
   overflow: hidden;
 }
@@ -2088,6 +2088,11 @@ html[data-platform='darwin'] .il-header {
   align-items: center;
   gap: 7px;
   overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.il-file-tabs::-webkit-scrollbar {
+  display: none;
 }
 .il-file-tabs > * {
   flex-shrink: 0;
@@ -2102,10 +2107,17 @@ html[data-platform='darwin'] .il-header {
   white-space: nowrap;
 }
 .il-tab {
-  min-height: 39px;
+  height: 36px;
+  min-height: 36px;
+  max-width: 220px;
   border: 1px solid transparent;
-  border-radius: 12px;
+  border-radius: 8px;
   padding: 0 10px;
+}
+.il-tab-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .il-tab.active {
   border: 1px solid var(--line) !important;
@@ -2116,7 +2128,7 @@ html[data-platform='darwin'] .il-header {
   background: var(--soft);
   border: 0;
   border-radius: 11px;
-  min-height: 39px;
+  min-height: 36px;
   padding: 0 13px;
   display: flex;
   align-items: center;
@@ -2927,7 +2939,7 @@ html[data-platform='darwin'] .il-header {
 .il-image-preview {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
   background: var(--viewer);
   position: relative;
   overscroll-behavior: contain;
@@ -2941,16 +2953,9 @@ html[data-platform='darwin'] .il-header {
 .il-image-preview.panning {
   cursor: grabbing;
 }
-.il-image-stage {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: max-content;
-  min-width: 100%;
-  min-height: 100%;
-  padding: 24px;
-}
 .il-image-preview img {
+  position: absolute;
+  transform: translate(-50%, -50%);
   display: block;
   flex: none;
   max-width: none;

@@ -1,14 +1,14 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 export default function ImagePreview({ url, path, Icon }) {
   const viewport = useRef(null);
   const image = useRef(null);
-  const anchor = useRef(null);
   const drag = useRef(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [box, setBox] = useState({ width: 0, height: 0 });
   const [mode, setMode] = useState('fit');
   const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
   const [error, setError] = useState(false);
   const [panning, setPanning] = useState(false);
   const ready = size.width > 0 && box.width > 0 && !error;
@@ -34,6 +34,20 @@ export default function ImagePreview({ url, path, Icon }) {
     return () => observer.disconnect();
   }, []);
 
+  function constrainPan(point, atScale = scaleRef.current) {
+    const root = viewport.current;
+    const img = image.current;
+    if (!root || !img?.naturalWidth) return { x: 0, y: 0 };
+    const width = img.naturalWidth * atScale;
+    const height = img.naturalHeight * atScale;
+    const limitX = Math.max(0, (root.clientWidth + width) / 2 - Math.min(80, width));
+    const limitY = Math.max(0, (root.clientHeight + height) / 2 - Math.min(80, height));
+    return {
+      x: Math.max(-limitX, Math.min(limitX, point.x)),
+      y: Math.max(-limitY, Math.min(limitY, point.y)),
+    };
+  }
+
   function zoomAt(value, clientX, clientY) {
     const root = viewport.current;
     const img = image.current;
@@ -41,38 +55,44 @@ export default function ImagePreview({ url, path, Icon }) {
     const next = Math.max(Math.min(0.05, fitRef.current), Math.min(16, value));
     const view = root.getBoundingClientRect();
     const rect = img.getBoundingClientRect();
+    if (!rect.width) return;
     const x = clientX ?? view.left + root.clientWidth / 2;
     const y = clientY ?? view.top + root.clientHeight / 2;
-    anchor.current = {
-      x: (x - rect.left) / scaleRef.current,
-      y: (y - rect.top) / scaleRef.current,
-      viewportX: x - view.left,
-      viewportY: y - view.top,
-    };
+    const ratio = next / (rect.width / img.naturalWidth);
+    const offsetX = x - view.left - root.clientWidth / 2;
+    const offsetY = y - view.top - root.clientHeight / 2;
+    const currentX = rect.left - view.left + (rect.width - root.clientWidth) / 2;
+    const currentY = rect.top - view.top + (rect.height - root.clientHeight) / 2;
+    setPan(
+      constrainPan(
+        {
+          x: offsetX + (currentX - offsetX) * ratio,
+          y: offsetY + (currentY - offsetY) * ratio,
+        },
+        next,
+      ),
+    );
     scaleRef.current = next;
     setZoom(next);
     setMode('manual');
   }
 
-  useLayoutEffect(() => {
-    const point = anchor.current;
-    if (!point) return;
-    anchor.current = null;
-    const root = viewport.current;
-    const view = root.getBoundingClientRect();
-    const rect = image.current.getBoundingClientRect();
-    root.scrollLeft += rect.left + point.x * scale - view.left - point.viewportX;
-    root.scrollTop += rect.top + point.y * scale - view.top - point.viewportY;
-  }, [scale, mode]);
-
   useEffect(() => {
     const root = viewport.current;
     const wheel = (event) => {
-      if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
       event.stopPropagation();
-      const delta =
-        event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? root.clientHeight : 1);
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? root.clientHeight : 1;
+      if (!event.ctrlKey && !event.metaKey) {
+        setPan((current) =>
+          constrainPan({
+            x: current.x - (event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX) * unit,
+            y: current.y - (event.shiftKey && !event.deltaX ? 0 : event.deltaY) * unit,
+          }),
+        );
+        return;
+      }
+      const delta = event.deltaY * unit;
       zoomAt(
         scaleRef.current * Math.exp(-Math.max(-100, Math.min(100, delta)) * 0.01),
         event.clientX,
@@ -84,9 +104,8 @@ export default function ImagePreview({ url, path, Icon }) {
   }, []);
 
   function fitWindow() {
-    anchor.current = null;
     setMode('fit');
-    viewport.current.scrollTo(0, 0);
+    setPan({ x: 0, y: 0 });
   }
 
   function stopDrag() {
@@ -143,6 +162,19 @@ export default function ImagePreview({ url, path, Icon }) {
         onDoubleClick={() => (mode === 'fit' ? zoomAt(1) : fitWindow())}
         onKeyDown={(event) => {
           if (event.altKey || event.isComposing) return;
+          if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+            event.preventDefault();
+            event.stopPropagation();
+            setPan((current) =>
+              constrainPan({
+                x:
+                  current.x +
+                  (event.key === 'ArrowLeft' ? 40 : event.key === 'ArrowRight' ? -40 : 0),
+                y: current.y + (event.key === 'ArrowUp' ? 40 : event.key === 'ArrowDown' ? -40 : 0),
+              }),
+            );
+            return;
+          }
           if (['+', '=', '-', '0'].includes(event.key)) {
             event.preventDefault();
             event.stopPropagation();
@@ -159,8 +191,9 @@ export default function ImagePreview({ url, path, Icon }) {
         }}
         onPointerMove={(event) => {
           if (!drag.current) return;
-          viewport.current.scrollLeft += drag.current.x - event.clientX;
-          viewport.current.scrollTop += drag.current.y - event.clientY;
+          const dx = event.clientX - drag.current.x;
+          const dy = event.clientY - drag.current.y;
+          setPan((current) => constrainPan({ x: current.x + dx, y: current.y + dy }));
           drag.current = { x: event.clientX, y: event.clientY };
         }}
         onPointerUp={stopDrag}
@@ -172,26 +205,26 @@ export default function ImagePreview({ url, path, Icon }) {
             {error ? '无法读取此图片，请检查文件或转换为 PNG、JPEG、WebP。' : '正在读取图片…'}
           </div>
         )}
-        <div className="il-image-stage">
-          <img
-            ref={image}
-            src={url}
-            alt={path}
-            draggable={false}
-            style={{
-              width: size.width * scale,
-              height: size.height * scale,
-              visibility: ready ? 'visible' : 'hidden',
-            }}
-            onLoad={(event) =>
-              setSize({
-                width: event.currentTarget.naturalWidth,
-                height: event.currentTarget.naturalHeight,
-              })
-            }
-            onError={() => setError(true)}
-          />
-        </div>
+        <img
+          ref={image}
+          src={url}
+          alt={path}
+          draggable={false}
+          style={{
+            width: size.width * scale,
+            height: size.height * scale,
+            left: `calc(50% + ${pan.x}px)`,
+            top: `calc(50% + ${pan.y}px)`,
+            visibility: ready ? 'visible' : 'hidden',
+          }}
+          onLoad={(event) =>
+            setSize({
+              width: event.currentTarget.naturalWidth,
+              height: event.currentTarget.naturalHeight,
+            })
+          }
+          onError={() => setError(true)}
+        />
       </div>
     </>
   );
