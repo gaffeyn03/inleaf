@@ -146,7 +146,7 @@ test('ChatGPT stdio transport initializes without stdout log pollution', async (
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [fileURLToPath(new URL('../chatgpt/server.mjs', import.meta.url))],
-    env: { ...process.env, DSH_HOME: join(home, 'state'), INLEAF_PROJECT: root },
+    env: { ...process.env, DSH_HOME: join(home, 'state'), INLEAF_PROJECT: root, INLEAF_PORT: '0' },
     stderr: 'pipe',
   });
   const client = new Client({ name: 'stdio-smoke', version: '1.0.0' });
