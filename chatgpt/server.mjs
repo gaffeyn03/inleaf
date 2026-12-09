@@ -30,11 +30,30 @@ export async function createChatGPT({ projectPath, port = Number(process.env.INL
   const wrap = (action) => async (args) => {
     try {
       const result = await nativeTool.execute({ ...args, action, projectId: id });
+      const images = Array.isArray(result.data?.images) ? result.data.images : [];
+      const content = [
+        { type: 'text', text: [result.summary, result.detail].filter(Boolean).join('\n\n') },
+      ];
+      for (const img of images) {
+        const match =
+          typeof img?.dataUrl === 'string' &&
+          img.dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+        if (match) {
+          content.push({ type: 'image', mimeType: img.mimeType || match[1], data: match[2] });
+        }
+      }
+      const cleanData = images.length
+        ? {
+            ...result.data,
+            images: images.map(({ dataUrl: _omit, ...meta }) => ({
+              ...meta,
+              attachedAsImage: true,
+            })),
+          }
+        : result.data;
       return {
-        content: [
-          { type: 'text', text: [result.summary, result.detail].filter(Boolean).join('\n\n') },
-        ],
-        structuredContent: { ...result.data, workbenchUrl: workbench.url },
+        content,
+        structuredContent: { ...cleanData, workbenchUrl: workbench.url },
       };
     } catch (error) {
       return { isError: true, content: [{ type: 'text', text: error.message }] };
@@ -51,8 +70,24 @@ export async function createChatGPT({ projectPath, port = Number(process.env.INL
     [
       'read_file',
       'read',
-      'Read a local source file before explaining or editing it.',
-      { path: z.string().min(1) },
+      'Read a local source, image, or PDF file (PDF pages and images are returned visually).',
+      {
+        path: z.string().min(1),
+        page: z.number().int().min(1).optional(),
+        pages: z.array(z.number().int().min(1)).optional(),
+      },
+      true,
+    ],
+    [
+      'inspect_pdf',
+      'inspect_pdf',
+      'Render and visually inspect pages of the compiled PDF (or a specified PDF file).',
+      {
+        path: z.string().min(1).optional(),
+        page: z.number().int().min(1).optional(),
+        pages: z.array(z.number().int().min(1)).optional(),
+        dpi: z.number().int().min(72).max(300).optional(),
+      },
       true,
     ],
     [

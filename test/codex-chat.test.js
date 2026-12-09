@@ -28,6 +28,8 @@ function harness(project, { sandbox = 'readOnly', login = true } = {}) {
               ...(params.cwd
                 ? { 'paper.mcp': { url: 'https://example.invalid/mcp', enabled: true } }
                 : {}),
+              inleaf: { command: 'node', args: ['chatgpt/server.mjs'], enabled: true },
+              node_repl: { command: 'node_repl', enabled: true, env: { SECRET: 'repl' } },
               unrelated: {
                 command: 'node',
                 enabled: true,
@@ -65,6 +67,7 @@ function harness(project, { sandbox = 'readOnly', login = true } = {}) {
       throw new Error('Unexpected RPC: ' + method);
     },
   };
+  let toolExec;
   const chat = createCodexChat({
     chatHome: join(project.path, '.inleaf/conversations'),
     getTool: () => ({
@@ -73,8 +76,26 @@ function harness(project, { sandbox = 'readOnly', login = true } = {}) {
         properties: { action: { type: 'string' } },
         required: ['action'],
       },
-      async execute(args) {
+      async execute(args, exec) {
         executed.push(args);
+        toolExec = exec;
+        if (args.action === 'inspect_pdf') {
+          return {
+            ok: true,
+            summary: 'Rendered 1 page',
+            data: {
+              path: 'main.pdf',
+              images: [
+                {
+                  page: 1,
+                  label: 'main.pdf#page=1',
+                  mimeType: 'image/png',
+                  dataUrl: 'data:image/png;base64,AAAA',
+                },
+              ],
+            },
+          };
+        }
         return { ok: true, data: { proposalId: 'pending-diff' } };
       },
     }),
@@ -87,6 +108,7 @@ function harness(project, { sandbox = 'readOnly', login = true } = {}) {
     chat,
     calls,
     executed,
+    getToolExec: () => toolExec,
     rpc,
     event: (...args) => hooks.onEvent(...args),
     invoke: (...args) => hooks.onRequest(...args),
@@ -101,20 +123,42 @@ test('web chat streams, scopes tools, interrupts and resumes persisted paper his
     assert.equal((await h.chat.state(project)).models[0].id, 'test-model');
     assert.ok(!h.calls.some((call) => call.method === 'thread/start'));
     assert.equal(
-      (await h.chat.send(project, { instruction: 'Read the manuscript', model: 'test-model' }))
-        .running,
+      (
+        await h.chat.send(project, {
+          instruction: 'Read the manuscript',
+          model: 'test-model',
+          effort: 'low',
+          autoApply: true,
+          images: [
+            {
+              name: 'crop.png',
+              mimeType: 'image/png',
+              dataUrl: 'data:image/png;base64,AQID',
+            },
+          ],
+        })
+      ).running,
       true,
     );
     const start = h.calls.find((call) => call.method === 'thread/start').params;
-    assert.equal(start.sandbox, 'read-only');
+    assert.equal(start.sandbox, 'danger-full-access');
     assert.equal(start.cwd, project.path);
-    assert.equal(start.config.mcp_servers.unrelated.enabled, false);
-    assert.equal(start.config.mcp_servers['paper.mcp'].enabled, false);
-    assert.equal(start.config.mcp_servers.unrelated.env, undefined);
-    assert.equal(start.config['features.shell_tool'], false);
+    assert.equal(start.config.mcp_servers.unrelated, undefined);
+    assert.equal(start.config.mcp_servers['paper.mcp'], undefined);
+    assert.equal(start.config.mcp_servers.inleaf.enabled, false);
+    assert.equal(start.config.mcp_servers.node_repl.enabled, false);
+    assert.equal(start.config.mcp_servers.node_repl.env, undefined);
+    assert.equal(start.config['features.shell_tool'], undefined);
+    assert.ok(start.dynamicTools[0].inputSchema.properties.action.enum.includes('inspect_pdf'));
+    assert.ok(start.dynamicTools[0].inputSchema.properties.action.enum.includes('rename'));
+    assert.ok(start.dynamicTools[0].inputSchema.properties.action.enum.includes('create_folder'));
+    assert.ok(start.dynamicTools[0].inputSchema.properties.action.enum.includes('trash'));
     assert.ok(!start.dynamicTools[0].inputSchema.properties.action.enum.includes('open'));
     const turn = h.calls.find((call) => call.method === 'turn/start').params;
+    assert.equal(turn.sandboxPolicy.type, 'dangerFullAccess');
     assert.equal(turn.additionalContext.inleaf.kind, 'untrusted');
+    assert.match(turn.additionalContext.inleaf.value, /自动应用模式/);
+    assert.deepEqual(turn.input[1], { type: 'image', url: 'data:image/png;base64,AQID' });
     await assert.rejects(h.chat.send(project, { instruction: 'concurrent' }), /停止/);
     const invoke = (args, threadId = 'paper-thread') =>
       h.invoke('item/tool/call', { threadId, tool: 'inleaf', arguments: args });
@@ -130,11 +174,34 @@ test('web chat streams, scopes tools, interrupts and resumes persisted paper his
       true,
     );
     assert.equal(h.executed[0].projectId, project.id);
+    assert.equal(h.getToolExec().agent.id, 'paper-thread');
+    h.event('item/started', {
+      threadId: 'paper-thread',
+      item: { id: 'cmd-1', type: 'commandExecution' },
+    });
+    assert.equal((await h.chat.state(project)).activity, '正在执行命令…');
+    assert.equal((await h.chat.state(project)).staleTools, false);
+    const pdfCall = await invoke({ action: 'inspect_pdf', page: 1 });
+    assert.equal(pdfCall.success, true);
+    assert.equal(pdfCall.contentItems[0].type, 'inputText');
+    assert.ok(!pdfCall.contentItems[0].text.includes('base64,AAAA'));
+    assert.deepEqual(pdfCall.contentItems[1], {
+      type: 'inputImage',
+      imageUrl: 'data:image/png;base64,AAAA',
+    });
     assert.equal((await invoke({ action: 'deleteFile' })).success, false);
-    await assert.rejects(invoke({ action: 'read' }, 'foreign-thread'), /仅允许/);
+    await assert.rejects(invoke({ action: 'read' }, 'foreign-thread'), /未找到/);
+    assert.deepEqual(
+      await h.invoke('item/fileChange/requestApproval', { threadId: 'paper-thread' }),
+      { decision: 'accept' },
+    );
+    assert.deepEqual(
+      await h.invoke('item/commandExecution/requestApproval', { threadId: 'paper-thread' }),
+      { decision: 'accept' },
+    );
     await assert.rejects(
-      h.invoke('item/fileChange/requestApproval', { threadId: 'paper-thread' }),
-      /不批准/,
+      h.invoke('item/fileChange/requestApproval', { threadId: 'foreign-thread' }),
+      /未找到/,
     );
     for (let i = 0; i < 210; i++)
       h.event('item/completed', {
@@ -172,7 +239,9 @@ test('web chat streams, scopes tools, interrupts and resumes persisted paper his
 
     const resumed = harness(project);
     try {
-      assert.equal((await resumed.chat.state(project)).messages.length, 212);
+      const resumedState = await resumed.chat.state(project);
+      assert.equal(resumedState.messages.length, 212);
+      assert.equal(resumedState.effort, 'low');
       await resumed.chat.send(project, { instruction: 'Continue' });
       assert.ok(resumed.calls.some((call) => call.method === 'thread/resume'));
       assert.ok(!resumed.calls.some((call) => call.method === 'thread/start'));
@@ -191,7 +260,6 @@ test('web chat rejects missing login, unsafe host permissions, unsupported effor
   const project = { id: 'guard', path: root };
   for (const [options, params, pattern] of [
     [{ login: false }, { instruction: 'hello' }, /login/],
-    [{ sandbox: 'dangerFullAccess' }, { instruction: 'hello' }, /只读/],
     [{}, { instruction: 'hello', effort: 'unsupported' }, /推理等级/],
   ]) {
     const h = harness(project, options);

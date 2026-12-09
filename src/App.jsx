@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import Editor from './Editor.jsx';
 import { compareProjectEntries } from '../lib/file-order.js';
 import Brand from './Brand.jsx';
+import ChatMarkdown from './ChatMarkdown.jsx';
 import { themes, getTheme, readTheme, saveTheme, themeVariables } from './themes.js';
 import Pdf from './Pdf.jsx';
 import ImagePreview from './ImagePreview.jsx';
@@ -40,6 +41,7 @@ const paths = {
   italic: 'M10 3h9M5 21h9M15 3 9 21',
   math: 'M19 3h-8l-6 18h8M8 12h9',
   wrap: 'M3 6h18M3 11h13a4 4 0 0 1 0 8h-4m3-3-3 3 3 3M3 16h4',
+  image: 'M3 5h18v14H3ZM8.5 10.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM21 16l-5-5-4 4-3-3-6 7',
   more: 'M5 11h1v1H5Zm6 0h1v1h-1Zm6 0h1v1h-1Z',
 };
 export function Icon({ name, size = 16 }) {
@@ -86,6 +88,27 @@ const statusLabels = {
   conflict: '需要解决冲突',
   merged: '可合并两侧修改',
 };
+function collectFolderPaths(files = [], dirs = []) {
+  const folders = new Set();
+  const addPrefixes = (parts, limit) => {
+    for (let index = 1; index <= limit; index++) {
+      const prefix = parts.slice(0, index).join('/');
+      if (prefix) folders.add(prefix);
+    }
+  };
+  for (const dir of dirs) {
+    if (!dir) continue;
+    const parts = String(dir).split('/').filter(Boolean);
+    addPrefixes(parts, parts.length);
+  }
+  for (const file of files) {
+    const filePath = file?.path;
+    if (!filePath) continue;
+    const parts = String(filePath).split('/').filter(Boolean);
+    addPrefixes(parts, parts.length - 1);
+  }
+  return folders;
+}
 function Button({ icon, children, primary, ...props }) {
   return (
     <button className={`il-btn${primary ? ' primary' : ''}`} {...props}>
@@ -109,7 +132,35 @@ function Diff({ text }) {
   );
 }
 
+function isImeEvent(event, imeRef) {
+  const native = event.nativeEvent || event;
+  if (
+    native.isComposing ||
+    event.isComposing ||
+    native.keyCode === 229 ||
+    event.keyCode === 229 ||
+    event.key === 'Process'
+  ) {
+    return true;
+  }
+  if (imeRef?.current) {
+    if (imeRef.current.composing) return true;
+    if (Date.now() - imeRef.current.endedAt < 100) return true;
+  }
+  return false;
+}
+
 export default function App({ ctx = {} }) {
+  const imeRef = useRef({ composing: false, endedAt: 0 });
+  const imeProps = {
+    onCompositionStart: () => {
+      imeRef.current.composing = true;
+    },
+    onCompositionEnd: () => {
+      imeRef.current.composing = false;
+      imeRef.current.endedAt = Date.now();
+    },
+  };
   const request = (action, params = {}) =>
     hostRequest(action, {
       ...params,
@@ -143,8 +194,13 @@ export default function App({ ctx = {} }) {
   const [toolTab, setToolTab] = useState('info');
   const [chatMessages, setChatMessages] = useState([]);
   const [chatRunning, setChatRunning] = useState(false);
+  const [chatActivity, setChatActivity] = useState('');
+  const [chatStaleTools, setChatStaleTools] = useState(false);
   const [chatError, setChatError] = useState('');
   const [chatInput, setChatInput] = useState('');
+  const [chatImages, setChatImages] = useState([]);
+  const chatImageInput = useRef(null);
+  const treeFileSet = useMemo(() => new Set(tree.map((file) => file.path)), [tree]);
   const [chatHistory, setChatHistory] = useState([]);
   const [chatWorkspace, setChatWorkspace] = useState('');
   const [chatFolder, setChatFolder] = useState('');
@@ -177,6 +233,11 @@ export default function App({ ctx = {} }) {
   const compileRunning = useRef(false);
   const lastCompileAttempt = useRef(null);
   const [selection, setSelection] = useState(null);
+  const [dismissedSelectionKey, setDismissedSelectionKey] = useState('');
+  const selectionKey =
+    selection?.text && selection.path === active
+      ? `${selection.path}:${selection.start}:${selection.end}`
+      : '';
   const [proposals, setProposals] = useState([]);
   const [selectedHunks, setSelectedHunks] = useState({});
   const [filter, setFilter] = useState('');
@@ -188,7 +249,35 @@ export default function App({ ctx = {} }) {
   const [selectedFolder, setSelectedFolder] = useState('');
   const [selectedTreePath, setSelectedTreePath] = useState('');
   const [fileMenu, setFileMenu] = useState(null);
+  const [tabMenu, setTabMenu] = useState(null);
   const [fileClipboard, setFileClipboard] = useState(null);
+  const [treeBusy, setTreeBusy] = useState(false);
+  const [pickingFolder, setPickingFolder] = useState(false);
+  const [confirmDeletePath, setConfirmDeletePath] = useState('');
+  const [autoApply, setAutoApply] = useState(() => {
+    try {
+      return localStorage.getItem('inleaf.autoApplyProposals') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('inleaf.autoApplyProposals', String(autoApply));
+    } catch {}
+  }, [autoApply]);
+  const [lastApplied, setLastApplied] = useState(null);
+  const [applyingProposals, setApplyingProposals] = useState(false);
+  const [reviewTargetId, setReviewTargetId] = useState('');
+  const compileMenuRef = useRef(null);
+  const pendingJumpRef = useRef(null);
+  const sendingChatRef = useRef(false);
+  const chatScrollRef = useRef(null);
+  const chatPinnedRef = useRef(true);
+  const lastChatSigRef = useRef('');
+  const lastProposalsSigRef = useRef('');
+  const autoAppliedSignatureRef = useRef('');
+  const wasChatRunningRef = useRef(false);
   const trashLabel =
     typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
       ? '移到废纸篓'
@@ -306,32 +395,187 @@ export default function App({ ctx = {} }) {
       .finally(() => alive && setChatReasoningLoading(false));
     return () => { alive = false; };
   }, [chatModel, capabilities.assistant]);
+  const pendingProposals = useMemo(
+    () => proposals.filter((proposal) => proposal.files?.length),
+    [proposals],
+  );
+  const activeModelLabel = useMemo(() => {
+    if (chatModel) {
+      const found = chatModels.find((item) => item.id === chatModel);
+      if (found) return found.name;
+      try {
+        const parsed = JSON.parse(chatModel);
+        return parsed.model || chatModel;
+      } catch {
+        return chatModel;
+      }
+    }
+    return capabilities.model || '未连接';
+  }, [chatModel, chatModels, capabilities.model]);
+  const chatRunningRef = useRef(chatRunning);
+  chatRunningRef.current = chatRunning;
+  const applyProposalsList = useCallback((nextList) => {
+    const sig = JSON.stringify(
+      (nextList || []).map((p) => [
+        p.id,
+        p.files?.map((f) => `${f.path}:${f.additions}:${f.deletions}:${f.hunks?.length}`),
+      ]),
+    );
+    if (sig !== lastProposalsSigRef.current) {
+      lastProposalsSigRef.current = sig;
+      setProposals(nextList || []);
+    }
+  }, []);
   useEffect(() => {
     if (!project || sidebarTab !== 'chats' || !capabilities.agent) return undefined;
     let alive = true;
     let chatPending = false;
     let proposalPending = false;
+    let chatTimer = 0;
+    let proposalTimer = 0;
+    const refreshProposals = () => {
+      if (proposalPending) return;
+      proposalPending = true;
+      request('proposals', { id: project.id })
+        .then((result) => {
+          if (alive) applyProposalsList(result.proposals);
+        })
+        .catch(() => {})
+        .finally(() => {
+          proposalPending = false;
+        });
+    };
     const refreshChat = () => {
-      if (chatPending) return;
+      if (chatPending) return Promise.resolve();
       chatPending = true;
-      request('chatState', { id: project.id, path: active || project.mainFile })
+      return request('chatState', {
+        id: project.id,
+        path: latest.current.active || project.mainFile,
+      })
         .then((result) => {
           if (!alive) return;
-          setChatMessages(result.messages || []);
-          setChatHistory(result.conversations || []);
-          setChatFolder(result.chatFolder || '');
-          setChatWorkspace(result.workspacePath || '');
-          setConversationId(result.conversationId || '');
-          if (result.conversationId && typeof result.model === 'object' && result.model &&
-              restoredChatSelection.current !== result.conversationId) {
-            restoredChatSelection.current = result.conversationId;
-            setChatModel(JSON.stringify({ provider: result.model.provider, model: result.model.model }));
-            setChatEffort(result.model.reasoningEffort || '');
+          const serverMessages = result.messages || [];
+          const lastServer = serverMessages.at(-1);
+          const chatSig = JSON.stringify([
+            serverMessages.length,
+            lastServer?.id,
+            lastServer?.text?.length,
+            lastServer?.streaming,
+            result.running,
+            result.activity || '',
+            Boolean(result.staleTools),
+            result.error || '',
+            result.conversationId || '',
+            (result.conversations || []).map((c) => `${c.id}:${c.title}`),
+            result.chatFolder || '',
+            result.workspacePath || '',
+          ]);
+          if (chatSig !== lastChatSigRef.current) {
+            lastChatSigRef.current = chatSig;
+            setChatMessages((prior) => {
+              if (sendingChatRef.current) {
+                const pendingLocals = prior.filter((m) => String(m.id).startsWith('local:'));
+                if (
+                  pendingLocals.length &&
+                  !pendingLocals.every((local) =>
+                    serverMessages.some((m) => m.role === 'user' && m.text === local.text),
+                  )
+                ) {
+                  return [...serverMessages, ...pendingLocals];
+                }
+              }
+              return serverMessages;
+            });
+            setChatHistory(result.conversations || []);
+            setChatFolder(result.chatFolder || '');
+            setChatWorkspace(result.workspacePath || '');
+            setConversationId(result.conversationId || '');
           }
-          setChatRunning(!!result.running);
+          if (
+            result.conversationId &&
+            restoredChatSelection.current !== result.conversationId &&
+            (result.model || result.effort !== undefined)
+          ) {
+            restoredChatSelection.current = result.conversationId;
+            if (typeof result.model === 'object' && result.model) {
+              setChatModel(
+                JSON.stringify({ provider: result.model.provider, model: result.model.model }),
+              );
+              setChatEffort(result.model.reasoningEffort || '');
+            } else if (typeof result.model === 'string') {
+              setChatModel(result.model);
+              setChatEffort(result.effort || '');
+            }
+          }
+          const nowRunning = !!result.running;
+          setChatRunning(nowRunning);
+          setChatActivity(nowRunning ? result.activity || '' : '');
+          setChatStaleTools(!!result.staleTools);
           setChatError(result.error || '');
+          if (Array.isArray(result.proposals)) applyProposalsList(result.proposals);
+          if (wasChatRunningRef.current && !nowRunning) {
+            refreshProposals();
+            const currentProject = latest.current.project;
+            if (currentProject) {
+              request('refresh', { id: currentProject.id })
+                .then((payload) => {
+                  if (!alive || latest.current.project?.id !== currentProject.id) return;
+                  if (payload?.project) setProject(payload.project);
+                  if (Array.isArray(payload?.tree?.directories)) {
+                    setDirectories(payload.tree.directories);
+                  }
+                  const treeFiles = Array.isArray(payload?.tree?.files) ? payload.tree.files : [];
+                  setTree(treeFiles);
+                  refreshSymbols(currentProject.id);
+
+                  const treeMap = new Map(treeFiles.map((file) => [file.path, file]));
+                  const prevDocs = latest.current.documents;
+                  const staleClean = Object.keys(prevDocs).filter(
+                    (p) => !treeMap.has(p) && !prevDocs[p]?.dirty,
+                  );
+                  if (staleClean.length) {
+                    const nextDocs = { ...prevDocs };
+                    for (const p of staleClean) delete nextDocs[p];
+                    storeDocuments(nextDocs);
+                    if (staleClean.includes(latest.current.active)) {
+                      setActive(Object.keys(nextDocs).at(-1) || '');
+                    }
+                  }
+
+                  for (const [docPath, docEntry] of Object.entries(prevDocs)) {
+                    if (!docEntry || docEntry.dirty || docEntry.binary) continue;
+                    const diskMeta = treeMap.get(docPath);
+                    if (!diskMeta || diskMeta.mtimeMs === docEntry.mtimeMs) continue;
+                    request('file', { id: currentProject.id, path: docPath })
+                      .then((file) => {
+                        if (!alive || latest.current.project?.id !== currentProject.id) return;
+                        const docNow = latest.current.documents[docPath];
+                        if (!docNow || docNow.dirty || docNow.text === file.text) return;
+                        storeDocuments((prior) => ({
+                          ...prior,
+                          [docPath]: { ...file, dirty: false },
+                        }));
+                      })
+                      .catch(() => {});
+                  }
+
+                  if (payload?.pdfMtimeMs && payload.pdfMtimeMs > observedBuild.current) {
+                    observedBuild.current = payload.pdfMtimeMs;
+                    setBuild((prior) => ({
+                      ...(prior || { ok: true }),
+                      ok: true,
+                      pdfUrl: `/plugins/dsh-inleaf/pdf?id=${currentProject.id}&v=${payload.pdfMtimeMs}`,
+                    }));
+                  }
+                })
+                .catch(() => {});
+            }
+          }
+          wasChatRunningRef.current = nowRunning;
           if (result.models) {
-            setChatModels(result.models);
+            setChatModels((prior) =>
+              JSON.stringify(prior) === JSON.stringify(result.models) ? prior : result.models,
+            );
             setChatModel(
               (prior) =>
                 prior ||
@@ -353,31 +597,41 @@ export default function App({ ctx = {} }) {
           chatPending = false;
         });
     };
-    const refreshProposals = () => {
-      if (proposalPending) return;
-      proposalPending = true;
-      request('proposals', { id: project.id })
-        .then((result) => {
-          if (alive) setProposals(result.proposals);
-        })
-        .catch(() => {})
-        .finally(() => {
-          proposalPending = false;
-        });
+    const scheduleChat = () => {
+      if (!alive) return;
+      const delay = chatRunningRef.current ? 500 : 3000;
+      chatTimer = setTimeout(() => {
+        if (!alive) return;
+        if (typeof document !== 'undefined' && document.hidden) {
+          scheduleChat();
+          return;
+        }
+        refreshChat().finally(scheduleChat);
+      }, delay);
     };
-    refreshChat();
+    refreshChat().finally(scheduleChat);
     refreshProposals();
-    const chatInterval = setInterval(refreshChat, 800);
-    const proposalInterval = setInterval(refreshProposals, 4000);
+    proposalTimer = setInterval(() => {
+      if (!document.hidden) refreshProposals();
+    }, 4000);
     return () => {
       alive = false;
-      clearInterval(chatInterval);
-      clearInterval(proposalInterval);
+      clearTimeout(chatTimer);
+      clearInterval(proposalTimer);
     };
-  }, [project?.id, sidebarTab, active, capabilities.agent]);
+  }, [project?.id, sidebarTab, capabilities.agent, applyProposalsList]);
+  const lastChatMessageTextLen = chatMessages.at(-1)?.text?.length || 0;
   useEffect(() => {
-    if (sidebarTab === 'chats') chatEnd.current?.scrollIntoView({ block: 'end' });
-  }, [chatMessages.length, chatRunning, sidebarTab]);
+    if (sidebarTab === 'chats' && chatPinnedRef.current) {
+      chatEnd.current?.scrollIntoView({ block: 'end' });
+    }
+  }, [
+    chatMessages.length,
+    lastChatMessageTextLen,
+    chatRunning,
+    pendingProposals.length,
+    sidebarTab,
+  ]);
   const updateDoc = (path, update) =>
     storeDocuments((prior) => ({ ...prior, [path]: { ...prior[path], ...update } }));
   const refreshSymbols = useCallback(async (id) => {
@@ -426,8 +680,10 @@ export default function App({ ctx = {} }) {
       pendingSaves.current.delete(path);
     }
   }, []);
-  async function saveAll() {
+  async function saveAll(excludePaths = []) {
+    const excluded = Array.isArray(excludePaths) ? excludePaths : [excludePaths];
     for (const [path, value] of Object.entries(latest.current.documents)) {
+      if (excluded.some((ex) => ex && (path === ex || path.startsWith(ex + '/')))) continue;
       if (value.dirty && !(await save(path))) throw new Error('正在保存，请稍后重试');
     }
   }
@@ -467,8 +723,11 @@ export default function App({ ctx = {} }) {
     }
     setMode('pdf');
     setSidebarTab('files');
-    setTree(payload.tree?.files || []);
-    setDirectories(payload.tree?.directories || []);
+    const files = payload.tree?.files || [];
+    const dirs = payload.tree?.directories || [];
+    setTree(files);
+    setDirectories(dirs);
+    setCollapsed(collectFolderPaths(files, dirs));
     setCreating(null);
     setSelectedFolder('');
     setSelectedTreePath('');
@@ -478,6 +737,14 @@ export default function App({ ctx = {} }) {
     observedBuild.current = payload.settings?.lastCompile?.at || 0;
     setSelection(null);
     setProposals([]);
+    lastProposalsSigRef.current = '';
+    lastChatSigRef.current = '';
+    autoAppliedSignatureRef.current = '';
+    setLastApplied(null);
+    setReviewTargetId('');
+    setConfirmDeletePath('');
+    setFileMenu(null);
+    setTabMenu(null);
     setChatMessages([]);
     setChatRunning(false);
     setChatError('');
@@ -565,7 +832,7 @@ export default function App({ ctx = {} }) {
       try {
         const result = await request('proposals', { id: project.id });
         if (controller.signal.aborted) return;
-        setProposals(result.proposals);
+        applyProposalsList(result.proposals);
         const summary = result.build;
         if (summary?.at && summary.at !== observedBuild.current) {
           const log = await request('log', { id: project.id });
@@ -593,16 +860,33 @@ export default function App({ ctx = {} }) {
     };
   }, [project?.id]);
   async function pickFolder() {
-    const picker = globalThis.__DSH_DIRECTORY_PICKER__;
-    const workspace = ctx.get?.('uiWorkspace') || ctx.uiWorkspace;
-    const picked = picker?.pick
-      ? await picker.pick()
-      : workspace?.pickDirectory
-        ? await workspace.pickDirectory()
-        : (await request('pickDirectory')).path;
-    const path = typeof picked === 'string' ? picked : picked?.path;
-    if (path) setFolder(path);
-    return path || null;
+    setPickingFolder(true);
+    try {
+      const picker = globalThis.__DSH_DIRECTORY_PICKER__;
+      const workspace = ctx.get?.('uiWorkspace') || ctx.uiWorkspace;
+      const picked = picker?.pick
+        ? await picker.pick()
+        : workspace?.pickDirectory
+          ? await workspace.pickDirectory()
+          : (await request('pickDirectory')).path;
+      const path = typeof picked === 'string' ? picked : picked?.path;
+      if (path) setFolder(path);
+      return path || null;
+    } finally {
+      setPickingFolder(false);
+    }
+  }
+  function openProjectModal() {
+    setFolder('');
+    setModal('open');
+    request('recent')
+      .then((data) => setRecent(data.recent || []))
+      .catch(() => {});
+  }
+  async function forgetRecent(id, event) {
+    event.stopPropagation();
+    await request('forget', { id });
+    setRecent((prior) => prior.filter((item) => item.id !== id));
   }
   async function openFolder() {
     await saveAll();
@@ -630,8 +914,27 @@ export default function App({ ctx = {} }) {
     setSelection(null);
     setModal('');
     setMobile('source');
-    if (line) setTimeout(() => editorRef.current?.jump(line), 60);
+    if (line) {
+      if (
+        latest.current.active === path &&
+        latest.current.documents[path] &&
+        !latest.current.documents[path].binary &&
+        editorRef.current
+      ) {
+        pendingJumpRef.current = null;
+        editorRef.current.jump(line);
+      } else {
+        pendingJumpRef.current = { path, line };
+      }
+    }
   }
+  useEffect(() => {
+    const pending = pendingJumpRef.current;
+    if (pending && active === pending.path && doc && !doc.binary && editorRef.current) {
+      pendingJumpRef.current = null;
+      editorRef.current.jump(pending.line);
+    }
+  }, [active, doc?.binary]);
   async function closeFile(event, path) {
     event.stopPropagation();
     if (!(await save(path))) return;
@@ -713,12 +1016,20 @@ export default function App({ ctx = {} }) {
     }, 1500);
     return () => clearTimeout(timeout);
   }, [project?.id, autoCompile, compiling, busy, editRevision, hasEditorConflict]);
+  latest.current.compile = compile;
+  latest.current.saveAll = saveAll;
+  latest.current.notify = notify;
+  latest.current.setModal = setModal;
+  latest.current.setQuery = setQuery;
+  latest.current.setWrap = setWrap;
+  latest.current.setFontSize = setFontSize;
   useEffect(() => {
     const handler = (event) => {
-      if (event.defaultPrevented || event.isComposing) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key === 'Process')
+        return;
       if (event.altKey && event.code === 'KeyZ' && !event.metaKey && !event.ctrlKey) {
         event.preventDefault();
-        setWrap((value) => !value);
+        latest.current.setWrap((value) => !value);
         return;
       }
       if (!(event.metaKey || event.ctrlKey)) return;
@@ -727,7 +1038,7 @@ export default function App({ ctx = {} }) {
         (event.code === 'Equal' || event.code === 'NumpadAdd' || event.key === '+')
       ) {
         event.preventDefault();
-        setFontSize((value) => Math.min(24, value + 1));
+        latest.current.setFontSize((value) => Math.min(24, value + 1));
         return;
       }
       if (
@@ -735,48 +1046,75 @@ export default function App({ ctx = {} }) {
         (event.code === 'Minus' || event.code === 'NumpadSubtract' || event.key === '-')
       ) {
         event.preventDefault();
-        setFontSize((value) => Math.max(10, value - 1));
+        latest.current.setFontSize((value) => Math.max(10, value - 1));
         return;
       }
       if (event.shiftKey && event.code === 'KeyM') {
         event.preventDefault();
-        setModal('math');
+        latest.current.setModal('math');
         return;
       }
       if (event.shiftKey && ['Period', 'Comma'].includes(event.code)) {
         event.preventDefault();
-        setFontSize((value) =>
+        latest.current.setFontSize((value) =>
           Math.min(24, Math.max(10, value + (event.code === 'Period' ? 1 : -1))),
         );
         return;
       }
       if (event.code === 'Comma' && !event.shiftKey) {
         event.preventDefault();
-        setModal('settings');
+        latest.current.setModal('settings');
         return;
       }
       if (event.key.toLowerCase() === 'p') {
         event.preventDefault();
-        setModal('quick');
-        setQuery('');
+        latest.current.setModal('quick');
+        latest.current.setQuery('');
       }
       if (event.shiftKey && event.key.toLowerCase() === 'f') {
         event.preventDefault();
-        setModal('search');
-        setQuery('');
+        latest.current.setModal('search');
+        latest.current.setQuery('');
       }
       if (event.key.toLowerCase() === 's') {
         event.preventDefault();
-        compile().catch((error) => notify(error.message));
+        if (!latest.current.project?.mainFile) {
+          latest.current
+            .saveAll()
+            .then(() => latest.current.notify('已保存'))
+            .catch((error) => latest.current.notify(error.message));
+        } else {
+          latest.current.compile().catch((error) => latest.current.notify(error.message));
+        }
       }
-      if (event.key === 'Enter' && !event.target.closest('.il-compose')) {
+      if (
+        event.key === 'Enter' &&
+        !event.target.closest('textarea,input,[contenteditable="true"],.il-compose')
+      ) {
         event.preventDefault();
-        compile().catch((error) => notify(error.message));
+        latest.current.compile().catch((error) => latest.current.notify(error.message));
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  });
+  }, []);
+  useEffect(() => {
+    const onPointerDown = (event) => {
+      const menu = compileMenuRef.current;
+      if (menu?.open && !menu.contains(event.target)) menu.open = false;
+    };
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape' && compileMenuRef.current?.open) {
+        compileMenuRef.current.open = false;
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
   async function syncPdf() {
     const result = await request('syncPdf', {
       id: project.id,
@@ -806,24 +1144,77 @@ export default function App({ ctx = {} }) {
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', stop);
   }
+  async function attachChatImages(fileList) {
+    const allowed = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+    const incoming = [...(fileList || [])].filter((file) => allowed.has(file.type));
+    if (!incoming.length) return;
+    const slots = Math.max(0, 4 - chatImages.length);
+    if (slots === 0) {
+      setChatError('单次最多附带 4 张图片');
+      return;
+    }
+    const added = [];
+    for (const file of incoming.slice(0, slots)) {
+      if (file.size > 6 * 1024 * 1024) {
+        setChatError(`图片过大：${file.name || 'image'}（限制 6 MB）`);
+        continue;
+      }
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('读取图片失败'));
+        reader.readAsDataURL(file);
+      });
+      added.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        name: file.name || 'screenshot.png',
+        mimeType: file.type,
+        dataUrl,
+      });
+    }
+    if (added.length) {
+      setChatError('');
+      setChatImages((prior) => [...prior, ...added].slice(0, 4));
+    }
+  }
   async function sendChat(preset) {
     const text = String(preset ?? chatInput).trim();
-    if (!text || !project || chatRunning) return;
+    const images = preset ? [] : chatImages;
+    if ((!text && images.length === 0) || !project || chatRunning) return;
+    const displayText = text || '请查看附图';
     setChatInput('');
+    if (!preset) setChatImages([]);
     setChatError('');
     try {
       await saveAll();
     } catch (error) {
       setChatError(error.message);
+      if (!preset && images.length) setChatImages(images);
       return;
     }
-    setChatMessages((prior) => [...prior, { id: `local:${Date.now()}`, role: 'user', text }]);
+    chatPinnedRef.current = true;
+    sendingChatRef.current = true;
+    setChatMessages((prior) => [
+      ...prior,
+      {
+        id: `local:${Date.now()}`,
+        role: 'user',
+        text: displayText,
+        ...(images.length ? { images } : {}),
+      },
+    ]);
     setChatRunning(true);
     try {
       const result = await request('chatSend', {
         id: project.id,
         path: active || project.mainFile,
         instruction: text,
+        autoApply,
+        ...(images.length
+          ? {
+              images: images.map(({ name, mimeType, dataUrl }) => ({ name, mimeType, dataUrl })),
+            }
+          : {}),
         ...(capabilities.assistant === 'chatgpt'
           ? { model: chatModel || undefined, effort: chatEffort || undefined }
           : chatModel
@@ -838,10 +1229,15 @@ export default function App({ ctx = {} }) {
         selection: selection?.text ? selection : undefined,
       });
       setChatRunning(!!result?.running);
+      setChatActivity(result?.running ? result.activity || '' : '');
     } catch (error) {
       setChatError(error.message);
       setChatInput((value) => value || text);
+      if (!preset && images.length) setChatImages((prior) => (prior.length ? prior : images));
       setChatRunning(false);
+      setChatActivity('');
+    } finally {
+      sendingChatRef.current = false;
     }
   }
   async function cancelChat() {
@@ -850,6 +1246,7 @@ export default function App({ ctx = {} }) {
       const result = await request('chatCancel', { id: project.id });
       if (result?.messages) setChatMessages(result.messages);
       setChatRunning(!!result?.running);
+      setChatActivity('');
     } catch (error) {
       setChatError(error.message);
     }
@@ -880,15 +1277,18 @@ export default function App({ ctx = {} }) {
   }
   async function switchChat(id) {
     const result = await request('chatSession', { id: project.id, conversationId: id });
+    lastChatSigRef.current = '';
     setChatMessages(result.messages || []);
     setConversationId(result.conversationId);
     restoredChatSelection.current = result.conversationId;
     setChatModel(
-      typeof result.model === 'object'
+      typeof result.model === 'object' && result.model
         ? JSON.stringify({ provider: result.model.provider, model: result.model.model })
         : result.model || '',
     );
-    setChatEffort(result.model?.reasoningEffort || '');
+    setChatEffort(result.model?.reasoningEffort || result.effort || '');
+    setChatStaleTools(!!result.staleTools);
+    setChatActivity('');
     setChatError(result.error || '');
   }
   async function newChat() {
@@ -901,9 +1301,13 @@ export default function App({ ctx = {} }) {
         path: active || project.mainFile,
         fresh: true,
       });
+      lastChatSigRef.current = '';
       setChatMessages([]);
       setChatError('');
       setChatInput('');
+      setChatImages([]);
+      setChatActivity('');
+      setChatStaleTools(false);
       setChatRunning(false);
       setSidebarTab('chats');
       setSidebarCollapsed(false);
@@ -940,18 +1344,15 @@ export default function App({ ctx = {} }) {
   }
   async function propose(options = {}) {
     setSidebarCollapsed(false);
-    const task = String(options.instruction ?? '').trim();
-    if (!task) {
-      setSidebarTab('chats');
-      return;
-    }
-    await sendChat(task);
     setSidebarTab('chats');
+    const task = String(options.instruction ?? '').trim();
+    if (!task) return;
+    await sendChat(task);
   }
   async function applyProposal(proposal, all) {
-    const rebuild = mode === 'pdf' && build?.ok === false;
+    const rebuild = autoCompile || (mode === 'pdf' && build?.ok === false);
     await saveAll();
-    setBusy('应用修改');
+    setApplyingProposals(true);
     try {
       const selections = proposal.files
         .map((file) => ({
@@ -967,23 +1368,138 @@ export default function App({ ctx = {} }) {
         proposalId: proposal.id,
         selections,
       });
+      lastProposalsSigRef.current = '';
       setProposals((prior) =>
         result.remaining
           ? prior.map((item) => (item.id === proposal.id ? result.remaining : item))
           : prior.filter((item) => item.id !== proposal.id),
       );
       setSelectedHunks({});
+      if (result.backupId && result.applied?.length) {
+        setLastApplied({
+          backupId: result.backupId,
+          paths: result.applied,
+          count: result.applied.length,
+          at: Date.now(),
+        });
+      }
       await reloadDocuments(result.applied);
       await refresh();
       notify(`已应用 ${result.applied.length} 个文件 · 已创建恢复点`);
     } finally {
-      setBusy('');
+      setApplyingProposals(false);
     }
-    if (rebuild) {
-      latest.current.busy = '';
-      await compile();
+    if (rebuild && project.mainFile) {
+      await compile({ automatic: true });
     }
   }
+  async function applyAllPending({ automatic = false, proposalIds } = {}) {
+    if (!project || applyingProposals || !pendingProposals.length) return;
+    const targets = proposalIds
+      ? pendingProposals.filter((p) => proposalIds.includes(p.id))
+      : pendingProposals;
+    if (!targets.length) return;
+    const targetPaths = [...new Set(targets.flatMap((p) => p.files.map((f) => f.path)))];
+    if (automatic) {
+      const blocked = targetPaths.find((path) => {
+        const docState = latest.current.documents[path];
+        return docState?.dirty || docState?.conflict;
+      });
+      if (blocked) {
+        notify(`文件 ${blocked} 有未保存编辑或冲突，暂不自动应用`);
+        return;
+      }
+    }
+    const rebuild = autoCompile || (mode === 'pdf' && build?.ok === false);
+    setApplyingProposals(true);
+    try {
+      await saveAll();
+      const result = await request('applyProposals', {
+        id: project.id,
+        ...(proposalIds ? { proposalIds } : {}),
+      });
+      lastProposalsSigRef.current = '';
+      setProposals(result.remaining || []);
+      setSelectedHunks({});
+      if (modal === 'review' && !(result.remaining || []).length) {
+        setModal('');
+        setReviewTargetId('');
+      }
+      if (result.backupId && result.applied?.length) {
+        setLastApplied({
+          backupId: result.backupId,
+          paths: result.applied,
+          count: result.applied.length,
+          at: Date.now(),
+        });
+      }
+      await reloadDocuments(result.applied || []);
+      await refresh();
+      notify(
+        automatic
+          ? `已自动应用 ${result.applied.length} 个文件 · 可随时撤销`
+          : `已应用 ${result.applied.length} 个文件 · 已创建恢复点`,
+      );
+    } finally {
+      setApplyingProposals(false);
+    }
+    if (rebuild && project.mainFile) {
+      await compile({ automatic: true });
+    }
+  }
+  async function discardAllPending(proposalIds) {
+    if (!project || applyingProposals) return;
+    setApplyingProposals(true);
+    try {
+      const result = await request('discardProposals', {
+        id: project.id,
+        ...(proposalIds ? { proposalIds } : {}),
+      });
+      lastProposalsSigRef.current = '';
+      setProposals(result.remaining || []);
+      setSelectedHunks({});
+      if (modal === 'review' && !(result.remaining || []).length) {
+        setModal('');
+        setReviewTargetId('');
+      }
+    } finally {
+      setApplyingProposals(false);
+    }
+  }
+  async function undoLastApply() {
+    if (!project || !lastApplied || applyingProposals) return;
+    const rebuild = autoCompile || (mode === 'pdf' && build?.ok === false);
+    setApplyingProposals(true);
+    try {
+      await saveAll();
+      const result = await request('undoBackup', {
+        id: project.id,
+        backupId: lastApplied.backupId,
+        paths: lastApplied.paths,
+      });
+      await reloadDocuments(result.applied || [], result.deleted || []);
+      if (result.tree) {
+        setTree(result.tree.files);
+        setDirectories(result.tree.directories || []);
+      }
+      if (result.project) setProject(result.project);
+      refreshSymbols(project.id);
+      setLastApplied(null);
+      notify('已撤销上次修改');
+    } finally {
+      setApplyingProposals(false);
+    }
+    if (rebuild && project.mainFile) {
+      await compile({ automatic: true });
+    }
+  }
+  useEffect(() => {
+    if (!autoApply || !project || !pendingProposals.length || applyingProposals || busy) return;
+    const sig = pendingProposals.map((p) => p.id).join(',');
+    if (autoAppliedSignatureRef.current === sig) return;
+    autoAppliedSignatureRef.current = sig;
+    applyAllPending({ automatic: true }).catch((error) => notify(error.message));
+  }, [autoApply, project?.id, pendingProposals, applyingProposals, busy]);
   async function reloadDocuments(paths, deleted = []) {
     const next = { ...latest.current.documents };
     for (const path of paths)
@@ -1124,11 +1640,14 @@ export default function App({ ctx = {} }) {
   }
   async function renameCurrentFile() {
     const name = newName.trim();
-    if (!name || busy) return;
+    if (!name || busy || treeBusy) return;
     if (/[\\/]/.test(name) || ['.', '..'].includes(name)) throw new Error('名称不能包含路径分隔符');
     const to = [...renameFrom.split('/').slice(0, -1), name].join('/');
-    if (to === renameFrom) return;
-    setBusy(renameIsFolder ? '重命名文件夹' : '重命名文件');
+    if (to === renameFrom) {
+      setModal('');
+      return;
+    }
+    setTreeBusy(true);
     try {
       await saveAll();
       await request('renameFile', { id: project.id, from: renameFrom, to });
@@ -1157,7 +1676,7 @@ export default function App({ ctx = {} }) {
       await refresh();
       setModal('');
     } finally {
-      setBusy('');
+      setTreeBusy(false);
     }
   }
   function selectTree(path, folder = directories.includes(path)) {
@@ -1168,9 +1687,10 @@ export default function App({ ctx = {} }) {
     event.preventDefault();
     event.stopPropagation();
     selectTree(path, folder);
+    setTabMenu(null);
     setFileMenu({
-      x: Math.min(event.clientX, window.innerWidth - 210),
-      y: Math.min(event.clientY, window.innerHeight - 310),
+      x: Math.max(8, Math.min(event.clientX, window.innerWidth - 218)),
+      y: Math.max(8, Math.min(event.clientY, window.innerHeight - 350)),
       path,
     });
   }
@@ -1181,41 +1701,91 @@ export default function App({ ctx = {} }) {
   }
   async function pasteFile() {
     setFileMenu(null);
-    if (!fileClipboard || fileClipboard.id !== project.id || busy) return;
-    await saveAll();
-    const from = fileClipboard.path;
-    if (fileClipboard.cut) {
-      const to = [selectedFolder, from.split('/').at(-1)].filter(Boolean).join('/');
-      if (to === from) return;
-      await request('renameFile', { id: project.id, from, to });
-      const next = {};
-      for (const [path, value] of Object.entries(latest.current.documents)) {
-        const target =
-          path === from || path.startsWith(from + '/') ? to + path.slice(from.length) : path;
-        next[target] =
-          target === path
-            ? value
-            : { ...(await request('file', { id: project.id, path: target })), dirty: false };
-      }
-      storeDocuments(next);
-      setActive((path) =>
-        path === from || path.startsWith(from + '/') ? to + path.slice(from.length) : path,
-      );
-      setFileClipboard(null);
-      selectTree(to, directories.includes(from));
-    } else {
-      const result = await request('copyFile', { id: project.id, from, parent: selectedFolder });
-      selectTree(result.to, directories.includes(from));
-    }
-    await refresh();
-  }
-  async function deleteEntry(path = selectedTreePath) {
-    setFileMenu(null);
-    if (!path || busy || deletionLock.current) return;
-    deletionLock.current = true;
-    setBusy(trashLabel);
+    if (!fileClipboard || fileClipboard.id !== project.id || busy || treeBusy) return;
+    setTreeBusy(true);
     try {
       await saveAll();
+      const from = fileClipboard.path;
+      if (fileClipboard.cut) {
+        const to = [selectedFolder, from.split('/').at(-1)].filter(Boolean).join('/');
+        if (to === from) return;
+        await request('renameFile', { id: project.id, from, to });
+        const next = {};
+        for (const [path, value] of Object.entries(latest.current.documents)) {
+          const target =
+            path === from || path.startsWith(from + '/') ? to + path.slice(from.length) : path;
+          next[target] =
+            target === path
+              ? value
+              : { ...(await request('file', { id: project.id, path: target })), dirty: false };
+        }
+        storeDocuments(next);
+        setActive((path) =>
+          path === from || path.startsWith(from + '/') ? to + path.slice(from.length) : path,
+        );
+        setFileClipboard(null);
+        selectTree(to, directories.includes(from));
+      } else {
+        const result = await request('copyFile', { id: project.id, from, parent: selectedFolder });
+        selectTree(result.to, directories.includes(from));
+      }
+      await refresh();
+    } finally {
+      setTreeBusy(false);
+    }
+  }
+  const rows = useMemo(() => {
+    const folderRows = new Map(
+      directories
+        .filter((path) => !filter || path.toLowerCase().includes(filter.toLowerCase()))
+        .map((path) => [path, { path, folder: true }]),
+    );
+    for (const file of tree.filter(
+      (file) => !filter || file.path.toLowerCase().includes(filter.toLowerCase()),
+    )) {
+      const parts = file.path.split('/');
+      for (let index = 1; index < parts.length; index++) {
+        const path = parts.slice(0, index).join('/');
+        folderRows.set(path, { path, folder: true });
+      }
+      folderRows.set(file.path, file);
+    }
+    return [...folderRows.values()].sort(compareProjectEntries);
+  }, [directories, tree, filter]);
+  const wordCount = useMemo(() => {
+    if (!doc || doc.binary || !doc.text) return 0;
+    const trimmed = doc.text.trim();
+    return trimmed ? trimmed.split(/\s+/).length : 0;
+  }, [doc?.binary, doc?.text]);
+  async function deleteEntry(path = selectedTreePath, { confirmed = false } = {}) {
+    setFileMenu(null);
+    if (!path || busy || treeBusy || deletionLock.current) return;
+    const isNonEmptyFolder =
+      directories.includes(path) &&
+      (tree.some((file) => file.path.startsWith(path + '/')) ||
+        directories.some((dir) => dir.startsWith(path + '/')));
+    if (isNonEmptyFolder && !confirmed) {
+      setConfirmDeletePath(path);
+      setModal('confirmDelete');
+      return;
+    }
+    const visibleBefore = rows.filter(
+      (row) =>
+        (filter ||
+          !row.path
+            .split('/')
+            .slice(0, -1)
+            .some((_, index, parts) => collapsed.has(parts.slice(0, index + 1).join('/')))) &&
+        row.path !== path &&
+        !row.path.startsWith(path + '/'),
+    );
+    const removedIdx = rows.findIndex((row) => row.path === path);
+    const fallbackRow =
+      visibleBefore[Math.min(Math.max(0, removedIdx), visibleBefore.length - 1)] || null;
+    deletionLock.current = true;
+    setTreeBusy(true);
+    try {
+      await saveAll([path]);
       const result = await request('deleteFile', { id: project.id, path });
       const deleted = Object.keys(latest.current.documents).filter(
         (name) => name === path || name.startsWith(path + '/'),
@@ -1223,14 +1793,26 @@ export default function App({ ctx = {} }) {
       await reloadDocuments([], deleted);
       setTree(result.tree.files);
       setDirectories(result.tree.directories || []);
-      setSelectedTreePath('');
-      setSelectedFolder(path.split('/').slice(0, -1).join('/'));
+      if (result.project) setProject(result.project);
+      setConfirmDeletePath('');
+      if (modal === 'confirmDelete') setModal('');
+      if (fallbackRow) {
+        selectTree(fallbackRow.path, !!fallbackRow.folder);
+        requestAnimationFrame(() => {
+          treeRef.current
+            ?.querySelector(`[data-tree-path="${CSS.escape(fallbackRow.path)}"]`)
+            ?.focus();
+        });
+      } else {
+        setSelectedTreePath('');
+        setSelectedFolder(path.split('/').slice(0, -1).join('/'));
+        treeRef.current?.focus();
+      }
       refreshSymbols(project.id);
       notify(`${trashLabel}成功，可在系统废纸篓/回收站中恢复`);
     } finally {
       deletionLock.current = false;
-      setBusy('');
-      treeRef.current?.focus();
+      setTreeBusy(false);
     }
   }
   function treeKeys(event) {
@@ -1276,7 +1858,7 @@ export default function App({ ctx = {} }) {
       files.reduce((n, file) => n + file.size, 0) > 64 * 1024 * 1024
     )
       throw new Error('最多 1000 个文件，单文件 24 MB，单次总量 64 MB');
-    setBusy('添加文件');
+    setTreeBusy(true);
     try {
       const entries = [];
       for (const file of files) {
@@ -1306,7 +1888,7 @@ export default function App({ ctx = {} }) {
         `已添加 ${result.applied.length} 个文件${result.excluded.length ? '，排除 ' + result.excluded.length + ' 个缓存或敏感文件' : ''}`,
       );
     } finally {
-      setBusy('');
+      setTreeBusy(false);
     }
   }
   function startCreate(kind) {
@@ -1332,6 +1914,7 @@ export default function App({ ctx = {} }) {
   }
   async function finishCreate(event) {
     event.preventDefault();
+    if (imeRef.current.composing || Date.now() - imeRef.current.endedAt < 100) return;
     if (!creating?.name.trim() || creationLock.current) return;
     if (/[\\/]/.test(creating.name.trim()) || ['.', '..'].includes(creating.name.trim())) {
       setCreating({ ...creating, error: '请输入名称，不包含路径分隔符' });
@@ -1381,22 +1964,6 @@ export default function App({ ctx = {} }) {
   }
   const latestQuery = useRef(query);
   latestQuery.current = query;
-  const folderRows = new Map(
-    directories
-      .filter((path) => !filter || path.toLowerCase().includes(filter.toLowerCase()))
-      .map((path) => [path, { path, folder: true }]),
-  );
-  for (const file of tree.filter(
-    (file) => !filter || file.path.toLowerCase().includes(filter.toLowerCase()),
-  )) {
-    const parts = file.path.split('/');
-    for (let index = 1; index < parts.length; index++) {
-      const path = parts.slice(0, index).join('/');
-      folderRows.set(path, { path, folder: true });
-    }
-    folderRows.set(file.path, file);
-  }
-  const rows = [...folderRows.values()].sort(compareProjectEntries);
 
   useEffect(() => {
     fileTabs.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({
@@ -1404,8 +1971,56 @@ export default function App({ ctx = {} }) {
     });
   }, [active]);
 
+  async function applyFileFromProposal(proposal, file) {
+    const rebuild = autoCompile || (mode === 'pdf' && build?.ok === false);
+    await saveAll();
+    setApplyingProposals(true);
+    try {
+      const result = await request('applyProposal', {
+        id: project.id,
+        proposalId: proposal.id,
+        selections: [{ path: file.path, hunks: file.hunks.map((hunk) => hunk.index) }],
+      });
+      lastProposalsSigRef.current = '';
+      setProposals((prior) =>
+        result.remaining
+          ? prior.map((item) => (item.id === proposal.id ? result.remaining : item))
+          : prior.filter((item) => item.id !== proposal.id),
+      );
+      setSelectedHunks({});
+      if (result.backupId && result.applied?.length) {
+        setLastApplied({
+          backupId: result.backupId,
+          paths: result.applied,
+          count: result.applied.length,
+          at: Date.now(),
+        });
+      }
+      await reloadDocuments(result.applied);
+      await refresh();
+      notify(`已应用 ${file.path} · 已创建恢复点`);
+    } finally {
+      setApplyingProposals(false);
+    }
+    if (rebuild && project.mainFile) {
+      await compile({ automatic: true });
+    }
+  }
+  const pendingSummary = useMemo(() => {
+    const byPath = new Map();
+    const ordered = [...pendingProposals].sort((a, b) => a.createdAt - b.createdAt);
+    for (const proposal of ordered) {
+      for (const file of proposal.files) {
+        byPath.set(file.path, { proposal, file });
+      }
+    }
+    const items = [...byPath.values()];
+    const additions = items.reduce((sum, item) => sum + (item.file.additions || 0), 0);
+    const deletions = items.reduce((sum, item) => sum + (item.file.deletions || 0), 0);
+    return { items, additions, deletions };
+  }, [pendingProposals]);
+
   function renderAI() {
-    const pendingProposals = proposals.filter((proposal) => proposal.files.length);
     return (
       <div className="il-assistant">
         <div className="il-chat-header">
@@ -1451,8 +2066,13 @@ export default function App({ ctx = {} }) {
           </p>
         )}
         <div
+          ref={chatScrollRef}
           className="il-chat-scroll"
           aria-label={capabilities.assistant === 'chatgpt' ? 'ChatGPT 对话' : 'DSH Agent 对话'}
+          onScroll={(event) => {
+            const el = event.currentTarget;
+            chatPinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+          }}
         >
           {!chatMessages.length && !chatRunning && (
             <div className="il-chat-empty">今天写点什么？</div>
@@ -1462,12 +2082,39 @@ export default function App({ ctx = {} }) {
               className={`il-chat-message ${message.role}${message.error ? ' error' : ''}`}
               key={message.id}
             >
-              <div className="il-chat-text">{message.text}</div>
+              {Array.isArray(message.images) && message.images.length > 0 && (
+                <div className="il-chat-msg-images">
+                  {message.images.map((img, idx) =>
+                    img.dataUrl ? (
+                      <img
+                        key={idx}
+                        className="il-chat-msg-img"
+                        src={img.dataUrl}
+                        alt={img.name || '附图'}
+                      />
+                    ) : (
+                      <span key={idx} className="il-chat-msg-img-tag">
+                        [图片: {img.name || 'image'}]
+                      </span>
+                    ),
+                  )}
+                </div>
+              )}
+              {message.role === 'assistant' ? (
+                <ChatMarkdown
+                  text={message.text}
+                  projectFiles={treeFileSet}
+                  onOpenFile={(filePath) => safe(() => openFile(filePath))()}
+                />
+              ) : (
+                <div className="il-chat-text">{message.text}</div>
+              )}
             </article>
           ))}
           {chatRunning && (
             <div className="il-thinking" role="status" aria-label="Agent 正在处理">
-              •••
+              <span className="il-thinking-dots">•••</span>
+              {chatActivity && <span className="il-chat-activity">{chatActivity}</span>}
             </div>
           )}
           {chatError && (
@@ -1475,27 +2122,129 @@ export default function App({ ctx = {} }) {
               {chatError}
             </div>
           )}
-          {pendingProposals.length > 0 && (
-            <section className="il-pending-proposals">
-              <div className="il-pending-head">
-                <span>待审阅修改</span>
-                <span>{pendingProposals.length}</span>
-              </div>
-              {pendingProposals.map((proposal) => (
-                <article className="il-chat-message assistant" key={proposal.id}>
-                  <div className="il-chat-text">{proposal.message}</div>
-                  <details className="il-chat-changes">
-                    <summary>
-                      查看待确认修改 · {proposal.files.map((file) => file.path).join('、')}
-                    </summary>
-                    {renderProposalChanges([proposal])}
-                  </details>
-                </article>
-              ))}
-            </section>
-          )}
           <div ref={chatEnd} />
         </div>
+        {pendingSummary.items.length > 0 ? (
+          <section className="il-pending-tray" aria-label="待应用修改">
+            <div className="il-pending-tray-head">
+              <span>
+                待应用 · {pendingSummary.items.length} 个文件 (
+                <span className="il-stat-add">+{pendingSummary.additions}</span>{' '}
+                <span className="il-stat-del">−{pendingSummary.deletions}</span>)
+              </span>
+              <div className="il-actions">
+                <button
+                  type="button"
+                  className="il-btn primary"
+                  disabled={applyingProposals || !!busy}
+                  onClick={safe(() => applyAllPending())}
+                >
+                  全部应用
+                </button>
+                <button
+                  type="button"
+                  className="il-btn"
+                  onClick={() => {
+                    setReviewTargetId('');
+                    setModal('review');
+                  }}
+                >
+                  审阅
+                </button>
+                <button
+                  type="button"
+                  className="il-btn text"
+                  disabled={applyingProposals}
+                  onClick={safe(() => discardAllPending())}
+                >
+                  拒绝
+                </button>
+              </div>
+            </div>
+            <div className="il-pending-files">
+              {pendingSummary.items.map(({ proposal, file }) => (
+                <div className="il-pending-file" key={`${proposal.id}:${file.path}`}>
+                  <button
+                    type="button"
+                    className="il-pending-file-name"
+                    title={file.path}
+                    onClick={safe(() => openFile(file.path))}
+                  >
+                    {file.path}
+                  </button>
+                  <span className="il-pending-stats">
+                    <span className="il-stat-add">+{file.additions}</span>{' '}
+                    <span className="il-stat-del">−{file.deletions}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="il-btn text"
+                    disabled={applyingProposals || !!busy}
+                    onClick={safe(() => applyFileFromProposal(proposal, file))}
+                  >
+                    应用
+                  </button>
+                  <button
+                    type="button"
+                    className="il-btn text"
+                    onClick={() => {
+                      setReviewTargetId(proposal.id);
+                      setModal('review');
+                    }}
+                  >
+                    审阅
+                  </button>
+                  <button
+                    type="button"
+                    className="il-icon"
+                    title="拒绝此修改"
+                    aria-label={`拒绝 ${file.path}`}
+                    disabled={applyingProposals}
+                    onClick={safe(async () => {
+                      await request('discardProposal', { proposalId: proposal.id, id: project.id });
+                      lastProposalsSigRef.current = '';
+                      setProposals((prior) => prior.filter((item) => item.id !== proposal.id));
+                    })}
+                  >
+                    <Icon name="close" size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : (
+          lastApplied && (
+            <div className="il-undo-bar" role="status">
+              <span>已应用 {lastApplied.count} 个文件</span>
+              <div className="il-actions">
+                <button
+                  type="button"
+                  className="il-btn text"
+                  disabled={applyingProposals || !!busy}
+                  onClick={safe(undoLastApply)}
+                >
+                  撤销
+                </button>
+                <button
+                  type="button"
+                  className="il-icon"
+                  aria-label="关闭撤销提示"
+                  onClick={() => setLastApplied(null)}
+                >
+                  <Icon name="close" size={12} />
+                </button>
+              </div>
+            </div>
+          )
+        )}
+        {chatStaleTools && !chatRunning && (
+          <div className="il-chat-stale-banner">
+            <span>旧对话沿用旧工具集</span>
+            <button type="button" className="il-btn" onClick={() => newChat()}>
+              新建完整对话
+            </button>
+          </div>
+        )}
         <form
           className="il-sidebar-composer"
           onSubmit={(event) => {
@@ -1503,14 +2252,48 @@ export default function App({ ctx = {} }) {
             sendChat();
           }}
         >
+          {chatImages.length > 0 && (
+            <div className="il-chat-attachments">
+              {chatImages.map((img) => (
+                <div key={img.id} className="il-chat-thumb" title={img.name}>
+                  <img src={img.dataUrl} alt={img.name} />
+                  <button
+                    type="button"
+                    className="il-chat-thumb-rm"
+                    aria-label={`移除 ${img.name}`}
+                    onClick={() => setChatImages((prior) => prior.filter((item) => item.id !== img.id))}
+                  >
+                    <Icon name="close" size={10} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
           <textarea
             aria-label={capabilities.assistant === 'chatgpt' ? '询问 ChatGPT' : '询问 DSH Agent'}
             value={chatInput}
             disabled={!capabilities.agent}
-            placeholder="询问或修改论文…"
+            placeholder={
+              capabilities.assistant === 'chatgpt'
+                ? '询问或修改论文（可粘贴截图）…'
+                : '询问或修改论文…'
+            }
+            {...imeProps}
             onChange={(event) => setChatInput(event.target.value)}
+            onPaste={(event) => {
+              if (capabilities.assistant !== 'chatgpt') return;
+              const items = [...(event.clipboardData?.items || [])];
+              const files = items
+                .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+                .map((item) => item.getAsFile())
+                .filter(Boolean);
+              if (files.length) {
+                event.preventDefault();
+                safe(() => attachChatImages(files))();
+              }
+            }}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+              if (event.key === 'Enter' && !event.shiftKey && !isImeEvent(event, imeRef)) {
                 event.preventDefault();
                 sendChat();
               }
@@ -1518,6 +2301,18 @@ export default function App({ ctx = {} }) {
           />
           <div className="il-sidebar-composer-footer">
             <div className="il-chat-model-pickers">
+              {capabilities.assistant === 'chatgpt' && (
+                <button
+                  type="button"
+                  className="il-icon"
+                  title="附带图片或截图"
+                  aria-label="附带图片"
+                  disabled={chatRunning || !capabilities.agent || chatImages.length >= 4}
+                  onClick={() => chatImageInput.current?.click()}
+                >
+                  <Icon name="image" size={15} />
+                </button>
+              )}
               <select
                 aria-label="聊天模型"
                 value={chatModel}
@@ -1555,6 +2350,18 @@ export default function App({ ctx = {} }) {
                 </select>
               )}
             </div>
+            <label
+              className="il-auto-apply"
+              title="开启后自动应用 Agent 建议的修改（自动备份，可一键撤销）"
+            >
+              <input
+                type="checkbox"
+                aria-label="自动应用 Agent 修改"
+                checked={autoApply}
+                onChange={(event) => setAutoApply(event.target.checked)}
+              />
+              <span>自动应用</span>
+            </label>
             {chatRunning ? (
               <button type="button" className="il-btn" onClick={cancelChat}>
                 停止
@@ -1563,7 +2370,7 @@ export default function App({ ctx = {} }) {
               <button
                 type="submit"
                 className="il-btn primary"
-                disabled={!chatInput.trim() || !capabilities.agent}
+                disabled={(!chatInput.trim() && chatImages.length === 0) || !capabilities.agent}
               >
                 发送
               </button>
@@ -1592,19 +2399,31 @@ export default function App({ ctx = {} }) {
                         primary
                         icon="check"
                         onClick={safe(() => applyProposal(proposal, false))}
-                        disabled={!!busy}
+                        disabled={applyingProposals || !!busy}
                       >
                         {mode === 'pdf' && build?.ok === false ? '应用所选并编译' : '应用所选片段'}
                       </Button>
-                      <Button onClick={safe(() => applyProposal(proposal, true))} disabled={!!busy}>
+                      <Button
+                        onClick={safe(() => applyProposal(proposal, true))}
+                        disabled={applyingProposals || !!busy}
+                      >
                         {mode === 'pdf' && build?.ok === false ? '全部应用并编译' : '全部应用'}
                       </Button>
                     </>
                   )}
                   <Button
+                    disabled={applyingProposals}
                     onClick={safe(async () => {
                       await request('discardProposal', { proposalId: proposal.id, id: project.id });
-                      setProposals((prior) => prior.filter((item) => item.id !== proposal.id));
+                      lastProposalsSigRef.current = '';
+                      setProposals((prior) => {
+                        const next = prior.filter((item) => item.id !== proposal.id);
+                        if (modal === 'review' && !next.some((item) => item.files?.length)) {
+                          setModal('');
+                          setReviewTargetId('');
+                        }
+                        return next;
+                      });
                     })}
                   >
                     拒绝
@@ -1615,7 +2434,8 @@ export default function App({ ctx = {} }) {
                     <div className="il-diff-file-head">
                       {file.path}
                       <span>
-                        +{file.additions} −{file.deletions}
+                        <span className="il-stat-add">+{file.additions}</span>{' '}
+                        <span className="il-stat-del">−{file.deletions}</span>
                       </span>
                     </div>
                     {file.hunks.map((hunk) => {
@@ -1701,12 +2521,16 @@ export default function App({ ctx = {} }) {
             className="il-create-name"
             aria-label={creating.kind === 'folder' ? '新文件夹名称' : '新文件名称'}
             placeholder={creating.kind === 'folder' ? '新文件夹' : '新文件名'}
+            {...imeProps}
             style={{
               width: `${Math.max(14, Math.min(34, [...creating.name].reduce((n, char) => n + (char.charCodeAt(0) > 255 ? 2 : 1), 0) + 2))}ch`,
             }}
             value={creating.name}
             disabled={creating.pending}
             onChange={(event) => setCreating({ ...creating, name: event.target.value, error: '' })}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && isImeEvent(event, imeRef)) event.preventDefault();
+            }}
           />
           <div className="il-create-actions">
             <button
@@ -1844,6 +2668,8 @@ export default function App({ ctx = {} }) {
       newProject: '新建论文',
       renameFile: renameIsFolder ? '重命名文件夹' : '重命名文件',
       renameProject: '修改项目名称',
+      confirmDelete: '确认删除文件夹',
+      review: '审阅 Agent 修改',
       collaboration: 'Overleaf 协作',
       publish: '与 Overleaf 协作',
       import: importReport?.recovery ? '审阅版本恢复' : '审阅导入的修改',
@@ -1866,6 +2692,60 @@ export default function App({ ctx = {} }) {
           notify={notify}
         />
       );
+    } else if (modal === 'confirmDelete') {
+      body = (
+        <p style={{ margin: 0, lineHeight: 1.7 }}>
+          确定将非空文件夹 <strong>{confirmDeletePath}</strong> 及其中的所有文件移到
+          {trashLabel === '移到废纸篓' ? '系统废纸篓' : '系统回收站'}吗？
+        </p>
+      );
+      footer = (
+        <>
+          <Button
+            onClick={() => {
+              setConfirmDeletePath('');
+              setModal('');
+            }}
+          >
+            取消
+          </Button>
+          <Button
+            primary
+            autoFocus
+            disabled={treeBusy || !!busy}
+            onClick={safe(() => deleteEntry(confirmDeletePath, { confirmed: true }))}
+          >
+            确认{trashLabel}
+          </Button>
+        </>
+      );
+    } else if (modal === 'review') {
+      const reviewProposals = reviewTargetId
+        ? pendingProposals.filter((p) => p.id === reviewTargetId)
+        : pendingProposals;
+      body = reviewProposals.length ? (
+        renderProposalChanges(reviewProposals)
+      ) : (
+        <p className="il-panel-empty">没有待审阅的修改</p>
+      );
+      footer = (
+        <>
+          <Button
+            disabled={applyingProposals || !reviewProposals.length}
+            onClick={safe(() => discardAllPending(reviewTargetId ? [reviewTargetId] : undefined))}
+          >
+            {reviewTargetId ? '拒绝此建议' : '全部拒绝'}
+          </Button>
+          <Button
+            primary
+            icon="check"
+            disabled={applyingProposals || !!busy || !reviewProposals.length}
+            onClick={safe(() => applyAllPending({ proposalIds: reviewTargetId ? [reviewTargetId] : undefined }))}
+          >
+            {reviewTargetId ? '应用此建议' : '全部应用'}
+          </Button>
+        </>
+      );
     } else if (modal === 'open' || modal === 'newProject') {
       body = (
         <>
@@ -1874,15 +2754,27 @@ export default function App({ ctx = {} }) {
             <input
               autoFocus
               className="il-field"
-              placeholder="选择本地文件夹"
+              placeholder="输入或粘贴本地文件夹路径，或点右侧选择…"
+              {...imeProps}
               value={folder}
-              readOnly
-              onClick={safe(pickFolder)}
+              onChange={(event) => setFolder(event.target.value)}
+              onKeyDown={(event) => {
+                if (
+                  event.key === 'Enter' &&
+                  !isImeEvent(event, imeRef) &&
+                  folder.trim() &&
+                  modal === 'open'
+                ) {
+                  event.preventDefault();
+                  safe(() => openProject(folder))();
+                }
+              }}
             />
-            <Button icon="folder" onClick={safe(pickFolder)}>
-              选择文件夹
+            <Button icon="folder" disabled={pickingFolder} onClick={safe(pickFolder)}>
+              {pickingFolder ? '选择中…' : '选择文件夹'}
             </Button>
           </div>
+          {pickingFolder && <small className="il-muted">正在打开系统文件夹选择器…</small>}
           {modal === 'newProject' && (
             <>
               <label className="il-label">项目名称</label>
@@ -1907,29 +2799,69 @@ export default function App({ ctx = {} }) {
             </>
           )}
           {recent.length > 0 && modal === 'open' && (
-            <div className="il-recent">
-              {recent.map((item) => (
-                <button key={item.id} onClick={safe(() => openProject(item.id, true))}>
-                  <Icon name="folder" />
-                  <span>
-                    {item.name}
-                    <small>{item.path}</small>
-                  </span>
-                </button>
-              ))}
-            </div>
+            <>
+              <label className="il-label" style={{ marginTop: 10 }}>
+                最近打开
+              </label>
+              <div className="il-recent">
+                {recent.map((item) => (
+                  <div
+                    className={`il-recent-row${item.id === project?.id ? ' current' : ''}`}
+                    key={item.id}
+                  >
+                    <button
+                      type="button"
+                      className="il-recent-item"
+                      onClick={safe(() => openProject(item.id, true))}
+                    >
+                      <Icon name="folder" />
+                      <span>
+                        {item.name}
+                        {item.id === project?.id ? ' · 当前' : ''}
+                        <small>{item.path}</small>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="il-icon"
+                      title="从最近列表移除"
+                      aria-label={`移除 ${item.name}`}
+                      onClick={safe((event) => forgetRecent(item.id, event))}
+                    >
+                      <Icon name="close" size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </>
           )}
         </>
       );
       footer = (
-        <Button
-          primary
-          icon="arrow"
-          disabled={!!busy || !folder || (modal === 'newProject' && !newName)}
-          onClick={safe(() => (modal === 'newProject' ? createProject() : openProject(folder)))}
-        >
-          {modal === 'newProject' ? '创建项目' : '打开项目'}
-        </Button>
+        <>
+          {modal === 'open' && (
+            <Button
+              icon="plus"
+              onClick={() => {
+                setFolder('');
+                setNewName('my-paper');
+                setModal('newProject');
+              }}
+            >
+              新建论文…
+            </Button>
+          )}
+          <Button
+            primary
+            icon="arrow"
+            disabled={!!busy || !folder.trim() || (modal === 'newProject' && !newName.trim())}
+            onClick={safe(() =>
+              modal === 'newProject' ? createProject() : openProject(folder.trim()),
+            )}
+          >
+            {modal === 'newProject' ? '创建项目' : '打开项目'}
+          </Button>
+        </>
       );
     } else if (modal === 'collaboration') {
       body = (
@@ -1960,9 +2892,12 @@ export default function App({ ctx = {} }) {
           <input
             autoFocus
             className="il-field"
+            {...imeProps}
             value={newName}
             onChange={(event) => setNewName(event.target.value)}
-            onKeyDown={(event) => event.key === 'Enter' && safe(submit)()}
+            onKeyDown={(event) =>
+              event.key === 'Enter' && !isImeEvent(event, imeRef) && safe(submit)()
+            }
           />
         </>
       );
@@ -1981,9 +2916,12 @@ export default function App({ ctx = {} }) {
             id="il-rename-path"
             autoFocus
             className="il-field"
+            {...imeProps}
             value={newName}
             onChange={(event) => setNewName(event.target.value)}
-            onKeyDown={(event) => event.key === 'Enter' && safe(renameCurrentFile)()}
+            onKeyDown={(event) =>
+              event.key === 'Enter' && !isImeEvent(event, imeRef) && safe(renameCurrentFile)()
+            }
           />
         </>
       );
@@ -1991,7 +2929,7 @@ export default function App({ ctx = {} }) {
         <Button
           primary
           onClick={safe(renameCurrentFile)}
-          disabled={!!busy || !newName.trim() || newName.trim() === renameFrom.split('/').at(-1)}
+          disabled={!!busy || treeBusy || !newName.trim()}
         >
           保存名称
         </Button>
@@ -2467,7 +3405,7 @@ export default function App({ ctx = {} }) {
             ['⌘ / Ctrl + B / I', '加粗 / 斜体'],
             ['Alt + Z', '自动换行'],
             ['⌘ / Ctrl + Shift + M', '公式源码与渲染'],
-            ['⌘ / Ctrl + + / −', '减小 / 增大源码字号'],
+            ['⌘ / Ctrl + + / −', '增大 / 减小源码字号'],
             ['⌘ / Ctrl + ,', '设置'],
             ['Tab', '补全或缩进'],
             ['⌘ / Ctrl + 点击 PDF', 'SyncTeX 定位源码'],
@@ -2542,10 +3480,18 @@ export default function App({ ctx = {} }) {
               添加文件夹…
             </button>
             <hr />
-            <button role="menuitem" disabled={!fileMenu.path} onClick={() => clipFile(false)}>
+            <button
+              role="menuitem"
+              disabled={!fileMenu.path}
+              onClick={() => clipFile(false, fileMenu.path)}
+            >
               复制 <kbd>⌘/Ctrl C</kbd>
             </button>
-            <button role="menuitem" disabled={!fileMenu.path} onClick={() => clipFile(true)}>
+            <button
+              role="menuitem"
+              disabled={!fileMenu.path}
+              onClick={() => clipFile(true, fileMenu.path)}
+            >
               剪切 <kbd>⌘/Ctrl X</kbd>
             </button>
             <button
@@ -2555,6 +3501,22 @@ export default function App({ ctx = {} }) {
             >
               粘贴 <kbd>⌘/Ctrl V</kbd>
             </button>
+            {/\.(tex|ltx)$/i.test(fileMenu.path || '') && fileMenu.path !== project?.mainFile && (
+              <>
+                <hr />
+                <button
+                  role="menuitem"
+                  onClick={safe(async () => {
+                    const target = fileMenu.path;
+                    setFileMenu(null);
+                    await updateSettings({ mainFile: target });
+                    notify(`已将 ${target} 设为编译主文件`);
+                  })}
+                >
+                  设为编译主文件
+                </button>
+              </>
+            )}
             <hr />
             <button
               role="menuitem"
@@ -2576,7 +3538,79 @@ export default function App({ ctx = {} }) {
           </div>
         </>
       )}
-      {busy && <div className="il-progress" />}
+      {tabMenu && (
+        <>
+          <div
+            className="il-file-menu-mask"
+            onPointerDown={() => setTabMenu(null)}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              setTabMenu(null);
+            }}
+          />
+          <div
+            className="il-file-menu"
+            role="menu"
+            aria-label="标签页操作"
+            style={{ left: tabMenu.x, top: tabMenu.y }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') setTabMenu(null);
+            }}
+          >
+            <button
+              role="menuitem"
+              onClick={safe(async (event) => {
+                const target = tabMenu.path;
+                setTabMenu(null);
+                await closeFile(event, target);
+              })}
+            >
+              关闭
+            </button>
+            <button
+              role="menuitem"
+              disabled={Object.keys(documents).length <= 1}
+              onClick={safe(async () => {
+                const keep = tabMenu.path;
+                setTabMenu(null);
+                await saveAll();
+                const keepDoc = latest.current.documents[keep];
+                if (keepDoc) {
+                  storeDocuments({ [keep]: keepDoc });
+                  setActive(keep);
+                }
+              })}
+            >
+              关闭其他
+            </button>
+            <hr />
+            <button
+              role="menuitem"
+              onClick={() => {
+                const target = tabMenu.path;
+                setTabMenu(null);
+                openRename(target);
+              }}
+            >
+              重命名 <kbd>F2</kbd>
+            </button>
+            {/\.(tex|ltx)$/i.test(tabMenu.path) && tabMenu.path !== project?.mainFile && (
+              <button
+                role="menuitem"
+                onClick={safe(async () => {
+                  const target = tabMenu.path;
+                  setTabMenu(null);
+                  await updateSettings({ mainFile: target });
+                  notify(`已将 ${target} 设为编译主文件`);
+                })}
+              >
+                设为编译主文件
+              </button>
+            )}
+          </div>
+        </>
+      )}
+      {(busy || treeBusy || applyingProposals) && <div className="il-progress" />}
       <header className="il-header">
         {project && (
           <button
@@ -2588,13 +3622,20 @@ export default function App({ ctx = {} }) {
             onClick={() => {
               setSidebarCollapsed((value) => !value);
               setFileMenu(null);
+              setTabMenu(null);
             }}
           >
             <Icon name="panel" size={18} />
           </button>
         )}
         <div className="il-actions">
-          <button className="il-icon" title="打开项目" onClick={safe(openFolder)} disabled={!!busy}>
+          <button
+            className="il-icon"
+            title="打开或切换项目"
+            aria-label="打开项目"
+            onClick={openProjectModal}
+            disabled={!!busy}
+          >
             <Icon name="folder" size={17} />
           </button>
           <button className="il-icon" title="设置" onClick={() => setModal('settings')}>
@@ -2651,7 +3692,7 @@ export default function App({ ctx = {} }) {
                       className="il-icon"
                       title={`新建文件 · ${selectedFolder || '项目根目录'}`}
                       aria-label="新建文件"
-                      disabled={!!busy}
+                      disabled={!!busy || treeBusy}
                       onClick={() => {
                         startCreate('file');
                       }}
@@ -2662,7 +3703,7 @@ export default function App({ ctx = {} }) {
                       className="il-icon"
                       title={`新建文件夹 · ${selectedFolder || '项目根目录'}`}
                       aria-label="新建文件夹"
-                      disabled={!!busy}
+                      disabled={!!busy || treeBusy}
                       onClick={() => {
                         startCreate('folder');
                       }}
@@ -2673,7 +3714,7 @@ export default function App({ ctx = {} }) {
                       className="il-icon"
                       title="添加已有文件"
                       aria-label="添加已有文件"
-                      disabled={!!busy}
+                      disabled={!!busy || treeBusy}
                       onClick={() => chooseAddFiles(false)}
                     >
                       <Icon name="upload" size={16} />
@@ -2682,7 +3723,7 @@ export default function App({ ctx = {} }) {
                       className="il-icon"
                       title="刷新项目"
                       onClick={safe(refresh)}
-                      disabled={!!busy}
+                      disabled={!!busy || treeBusy}
                     >
                       <Icon name="refresh" size={12} />
                     </button>
@@ -2695,8 +3736,25 @@ export default function App({ ctx = {} }) {
                     aria-label="查找项目文件"
                     value={filter}
                     onChange={(event) => setFilter(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape' && filter) {
+                        event.preventDefault();
+                        setFilter('');
+                      }
+                    }}
                   />
-                  <kbd>⌘P</kbd>
+                  {filter ? (
+                    <button
+                      type="button"
+                      className="il-icon il-search-clear"
+                      aria-label="清除文件过滤"
+                      onClick={() => setFilter('')}
+                    >
+                      <Icon name="close" size={11} />
+                    </button>
+                  ) : (
+                    <kbd>⌘P</kbd>
+                  )}
                 </div>
                 <div
                   className="il-tree"
@@ -2743,7 +3801,7 @@ export default function App({ ctx = {} }) {
                         onContextMenu={(event) => {
                           treeMenu(event, row.path, row.folder);
                         }}
-                        disabled={!!busy}
+                        disabled={!!busy || treeBusy}
                         className={`il-tree-row${row.path === selectedTreePath ? ' active' : ''}${fileClipboard?.cut && fileClipboard.path === row.path ? ' cut' : ''}`}
                         aria-current={row.path === selectedTreePath ? 'true' : undefined}
                         style={{ paddingLeft: 8 + (row.path.split('/').length - 1) * 12 }}
@@ -2849,10 +3907,15 @@ export default function App({ ctx = {} }) {
                           setSelectedFolder(path.split('/').slice(0, -1).join('/'));
                           setSelection(null);
                         }}
-                        onDoubleClick={() => openRename(path)}
                         onContextMenu={(event) => {
                           event.preventDefault();
-                          openRename(path);
+                          event.stopPropagation();
+                          setFileMenu(null);
+                          setTabMenu({
+                            x: Math.max(8, Math.min(event.clientX, window.innerWidth - 210)),
+                            y: Math.max(8, Math.min(event.clientY, window.innerHeight - 200)),
+                            path,
+                          });
                         }}
                         onKeyDown={(event) => {
                           if (event.key === 'F2') {
@@ -2916,32 +3979,40 @@ export default function App({ ctx = {} }) {
                     <Button onClick={() => setModal('conflict')}>审阅</Button>
                   </div>
                 )}
-                {selection?.text && !selection.searching && (
-                  <div className="il-selection">
-                    <span>选中 {selection.text.length} 个字符</span>
-                    <div className="il-actions">
-                      <button
-                        className="il-btn text"
-                        style={{ fontSize: 10, minHeight: 23 }}
-                        onClick={() => ask('润色选中的文字，保留原意、LaTeX 命令与引用')}
-                      >
-                        AI 润色
-                      </button>
-                      <button
-                        className="il-btn text"
-                        onClick={() => {
-                          setToolTab('comments');
-                          setMode('tools');
-                        }}
-                      >
-                        笔记
-                      </button>
-                      <button className="il-icon" title="定位 PDF" onClick={safe(syncPdf)}>
-                        <Icon name="arrow" size={13} />
-                      </button>
+                {pendingSummary.items.length > 0 &&
+                  (sidebarCollapsed || sidebarTab !== 'chats') && (
+                    <div className="il-proposal-banner" role="status">
+                      <span>
+                        Agent 提出了 {pendingSummary.items.length} 个文件修改 (
+                        <span className="il-stat-add">+{pendingSummary.additions}</span>{' '}
+                        <span className="il-stat-del">−{pendingSummary.deletions}</span>)
+                      </span>
+                      <div className="il-actions">
+                        <Button
+                          primary
+                          icon="check"
+                          disabled={applyingProposals || !!busy}
+                          onClick={safe(() => applyAllPending())}
+                        >
+                          全部应用
+                        </Button>
+                        <Button
+                          onClick={() => {
+                            setReviewTargetId('');
+                            setModal('review');
+                          }}
+                        >
+                          审阅 Diff
+                        </Button>
+                        <Button
+                          disabled={applyingProposals}
+                          onClick={safe(() => discardAllPending())}
+                        >
+                          全部拒绝
+                        </Button>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
                 {doc?.binary ? (
                   <div className="il-file-preview" aria-label={`文件预览 ${active}`}>
                     {doc.kind === 'pdf' ? (
@@ -2951,20 +4022,73 @@ export default function App({ ctx = {} }) {
                     )}
                   </div>
                 ) : doc ? (
-                  <Editor
-                    path={active}
-                    text={doc.text}
-                    disabled={!!busy}
-                    onChange={(text) => updateDoc(active, { text, dirty: true })}
-                    onSelection={setSelection}
-                    onCompile={safe(compile)}
-                    symbols={symbols}
-                    editorRef={editorRef}
-                    theme={theme}
-                    fontSize={fontSize}
-                    wrap={wrap}
-                    lineHeight={lineHeight}
-                  />
+                  <div className="il-editor-stage">
+                    <Editor
+                      path={active}
+                      text={doc.text}
+                      disabled={!!busy}
+                      onChange={(text) => updateDoc(active, { text, dirty: true })}
+                      onSelection={setSelection}
+                      onCompile={safe(compile)}
+                      symbols={symbols}
+                      editorRef={editorRef}
+                      theme={theme}
+                      fontSize={fontSize}
+                      wrap={wrap}
+                      lineHeight={lineHeight}
+                    />
+                    {selectionKey &&
+                      !selection.searching &&
+                      !selection.dragging &&
+                      dismissedSelectionKey !== selectionKey && (
+                        <div
+                          className="il-selection"
+                          onMouseDown={(event) => event.preventDefault()}
+                        >
+                          <span className="il-selection-count">
+                            已选 {selection.text.length} 字符
+                          </span>
+                          <div className="il-actions">
+                            <button
+                              type="button"
+                              className="il-btn text"
+                              disabled={chatRunning || !capabilities.agent}
+                              onClick={() => ask('润色选中的文字，保留原意、LaTeX 命令与引用')}
+                            >
+                              AI 润色
+                            </button>
+                            <button
+                              type="button"
+                              className="il-btn text"
+                              onClick={() => {
+                                setToolTab('comments');
+                                setMode('tools');
+                                setMobile('preview');
+                              }}
+                            >
+                              笔记
+                            </button>
+                            <button
+                              type="button"
+                              className="il-icon"
+                              title="定位 PDF"
+                              onClick={safe(syncPdf)}
+                            >
+                              <Icon name="arrow" size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              className="il-icon"
+                              title="隐藏操作条"
+                              aria-label="隐藏操作条"
+                              onClick={() => setDismissedSelectionKey(selectionKey)}
+                            >
+                              <Icon name="close" size={11} />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                  </div>
                 ) : (
                   <div className="il-empty-state">
                     <Button
@@ -3010,41 +4134,52 @@ export default function App({ ctx = {} }) {
                   </div>
                 ) : (
                   <div className="il-preview-heading">
-                    <details className="il-compile-menu">
-                      <summary
-                        className={`il-compile-status${build?.ok === false ? ' failed' : ''}`}
-                      >
-                        <Icon
-                          name={
-                            compiling
-                              ? 'refresh'
-                              : build?.ok
-                                ? 'check'
-                                : build?.ok === false
-                                  ? 'terminal'
-                                  : 'play'
-                          }
-                        />
-                        {compiling
-                          ? '编译中…'
-                          : build?.ok
-                            ? '已编译'
-                            : build?.ok === false
-                              ? '编译失败'
-                              : '编译'}
-                        <Icon name="chevronDown" size={14} />
-                      </summary>
-                      <div className="il-compile-options">
-                        <label>
-                          <input
-                            type="checkbox"
-                            checked={autoCompile}
-                            onChange={(event) => changeAutoCompile(event.target.checked)}
+                    <div className="il-actions">
+                      <details className="il-compile-menu" ref={compileMenuRef}>
+                        <summary
+                          className={`il-compile-status${build?.ok === false ? ' failed' : ''}`}
+                        >
+                          <Icon
+                            name={
+                              compiling
+                                ? 'refresh'
+                                : build?.ok
+                                  ? 'check'
+                                  : build?.ok === false
+                                    ? 'terminal'
+                                    : 'play'
+                            }
                           />
-                          实时编译
-                        </label>
-                      </div>
-                    </details>
+                          {compiling
+                            ? '编译中…'
+                            : build?.ok
+                              ? '已编译'
+                              : build?.ok === false
+                                ? '编译失败'
+                                : '编译'}
+                          <Icon name="chevronDown" size={14} />
+                        </summary>
+                        <div className="il-compile-options">
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={autoCompile}
+                              onChange={(event) => changeAutoCompile(event.target.checked)}
+                            />
+                            实时编译
+                          </label>
+                        </div>
+                      </details>
+                      <button
+                        className="il-icon"
+                        title="编译（⌘S / ⌘↵）"
+                        aria-label="立即编译"
+                        disabled={!!busy || compiling}
+                        onClick={safe(() => compile())}
+                      >
+                        <Icon name={compiling ? 'refresh' : 'play'} size={14} />
+                      </button>
+                    </div>
                     <button
                       className="il-icon"
                       title="编译日志"
@@ -3065,6 +4200,7 @@ export default function App({ ctx = {} }) {
                     project={project}
                     tree={tree}
                     capabilities={capabilities}
+                    activeModel={activeModelLabel}
                     request={request}
                     selection={selection}
                     active={active}
@@ -3153,7 +4289,7 @@ export default function App({ ctx = {} }) {
       <footer className="il-footer">
         <span>
           <span className="il-dot" />
-          {busy || '就绪'}
+          {busy || (treeBusy ? '处理文件…' : applyingProposals ? '应用修改…' : '就绪')}
           {project && (
             <button
               className="il-status-file"
@@ -3176,10 +4312,12 @@ export default function App({ ctx = {} }) {
               >
                 {mobile === 'source' ? '查看预览' : '查看源码'}
               </button>
-              {selection ? `Ln ${selection.startLine}` : ''}
-              {doc && !doc.binary
-                ? `${doc.text.trim().split(/\s+/).filter(Boolean).length} words · ${doc.text.length} 字符`
+              {selection
+                ? selection.text && selection.path === active
+                  ? `Ln ${selection.startLine} · 已选 ${selection.text.length} 字符`
+                  : `Ln ${selection.startLine}`
                 : ''}
+              {doc && !doc.binary ? `${wordCount} words · ${doc.text.length} 字符` : ''}
               <span className="il-wide-mobile">UTF-8 · {project.engine || 'auto'}</span>
             </>
           )}
@@ -3231,6 +4369,18 @@ export default function App({ ctx = {} }) {
           const file = event.target.files?.[0];
           safe(() => scanZip(file))();
           event.target.value = '';
+        }}
+      />
+      <input
+        ref={chatImageInput}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        multiple
+        hidden
+        onChange={(event) => {
+          const files = [...event.target.files];
+          event.target.value = '';
+          safe(() => attachChatImages(files))();
         }}
       />
     </div>

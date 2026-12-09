@@ -45,7 +45,8 @@ At $p=1/2$, $H(p)=1$ bit. This example follows the definition in \cite{shannon19
   await client.connect(local);
   try {
     const tools = await client.listTools();
-    assert.equal(tools.tools.length, 6);
+    assert.equal(tools.tools.length, 7);
+    assert.ok(tools.tools.some((tool) => tool.name === 'inspect_pdf'));
     assert.ok(!tools.tools.some((tool) => /apply|delete|save/.test(tool.name)));
     const call = async (name, args = {}) => {
       const result = await client.callTool({ name, arguments: args });
@@ -95,6 +96,10 @@ At $p=1/2$, $H(p)=1$ bit. This example follows the definition in \cite{shannon19
     const chain = await detectToolchain();
     if (chain.pdflatex) {
       assert.equal((await call('compile')).ok, true);
+      const pdfInspect = await client.callTool({ name: 'inspect_pdf', arguments: { page: 1 } });
+      assert.ok(!pdfInspect.isError, JSON.stringify(pdfInspect));
+      assert.ok(pdfInspect.content.some((item) => item.type === 'image' && item.mimeType === 'image/png'));
+      assert.equal(pdfInspect.structuredContent.images[0].attachedAsImage, true);
       await writeFile(join(root, 'sections/method.tex'), revised + '\\undefinedInleafCommand\n');
       assert.equal((await call('compile')).ok, false);
       await writeFile(join(root, 'sections/method.tex'), revised);

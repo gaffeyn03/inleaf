@@ -1,4 +1,5 @@
 import { createAgentChat } from './lib/agent-chat.js';
+import { renderPdfPages, isSupportedImagePath, readImageDataUrl } from './lib/pdf-inspect.js';
 import { moveToSystemTrash } from './lib/system-trash.js';
 import { verifyCitation } from './lib/citations.js';
 import { createCitationWeb } from './lib/citation-web.js';
@@ -75,6 +76,7 @@ const VERSION = '0.8.6';
 const DEFAULT_CONFIG = {
   compileTimeoutMs: 180_000,
   maxFileBytes: 2 * 1024 * 1024,
+  editorMaxFileBytes: 0,
   aiContextChars: 110_000,
   aiTimeoutMs: 120_000,
 };
@@ -391,19 +393,45 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
     };
   }
 
+  async function resolveProjectPdfFile(record, settings = {}) {
+    const candidates = [
+      lastCompile.get(record.id)?.pdfFile,
+      settings.lastCompile?.pdfFile,
+      record.mainFile ? record.mainFile.replace(/\.[^.]+$/, '.pdf') : undefined,
+    ];
+    for (const candidate of candidates) {
+      if (!candidate) continue;
+      try {
+        const target = resolveInside(record.path, candidate);
+        if ((await stat(target)).isFile()) return candidate;
+      } catch {}
+    }
+    return undefined;
+  }
+
   async function projectPayload(record) {
     const settings = await readProjectSettings(record.path);
+    const pdfFile = await resolveProjectPdfFile(record, settings);
+    let pdfMtimeMs = null;
+    if (pdfFile) {
+      try {
+        pdfMtimeMs = (await stat(resolveInside(record.path, pdfFile))).mtimeMs;
+      } catch {}
+    }
     return {
       project: projectView(record, settings),
       tree: await scanProject(record.path, record.mainFile),
       settings,
+      pdfMtimeMs,
     };
   }
 
   async function capabilities(sessionId) {
     const toolchain = await detectToolchain();
     const selection =
-      agents?.get?.(sessionId)?.model?.current?.() ?? defaultModel?.currentSelection?.();
+      agents?.get?.(sessionId)?.model?.current?.() ??
+      defaultModel?.currentSelection?.() ??
+      llm?.defaultSelection?.();
     return {
       engines: availableEngines(toolchain),
       folderPicker: !!dependencies.pickDirectory,
@@ -725,6 +753,7 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
     if (proposal.files.length === 0) proposals.remove(proposal.id);
     return {
       ...result,
+      backupId: result.backup ? basename(result.backup.path) : null,
       conflicts: [],
       remaining: proposal.files.length ? publicProposal(proposal) : null,
     };
@@ -803,7 +832,8 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
           let anchor = null;
           if (params.anchor?.path) {
             const path = cleanRelativePath(params.anchor.path);
-            await readProjectFile(record.path, path, config.maxFileBytes);
+            const anchorTarget = await resolveExistingInside(record.path, path);
+            if (!(await stat(anchorTarget)).isFile()) throw new Error('Not a file');
             anchor = {
               path,
               line: Math.max(1, Math.floor(Number(params.anchor.line) || 1)),
@@ -956,7 +986,11 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
       }
       case 'file': {
         const record = await loadProject(params.id);
-        const read = await readProjectFile(record.path, params.path, config.maxFileBytes);
+        const read = await readProjectFile(
+          record.path,
+          params.path,
+          config.editorMaxFileBytes ?? 0,
+        );
         const target = resolveInside(record.path, params.path);
         const info = await stat(target);
         return {
@@ -978,7 +1012,8 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
         if (params.baseMtime !== undefined && (currentMtime ?? null) !== params.baseMtime) {
           let text = '';
           try {
-            text = (await readProjectFile(record.path, params.path, config.maxFileBytes)).text;
+            text = (await readProjectFile(record.path, params.path, config.editorMaxFileBytes ?? 0))
+              .text;
           } catch {
             text = '';
           }
@@ -1047,12 +1082,7 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
       }
       case 'createFolder': {
         const record = await loadProject(params.id);
-        const path = assertEditablePath(params.path);
-        const target = await safeTarget(record.path, path);
-        if (await pathExists(target)) throw new Error('That folder or file already exists');
-        await mkdir(dirname(target), { recursive: true });
-        await mkdir(target);
-        return { tree: await scanProject(record.path, record.mainFile) };
+        return await createProjectFolder(record, params.path);
       }
       case 'copyFile': {
         const record = await loadProject(params.id);
@@ -1094,38 +1124,11 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
       }
       case 'renameFile': {
         const record = await loadProject(params.id);
-        assertEditablePath(params.from);
-        assertEditablePath(params.to);
-        const from = await safeTarget(record.path, params.from);
-        const to = await safeTarget(record.path, params.to);
-        if (params.to.startsWith(params.from + '/'))
-          throw new Error('Cannot move a folder inside itself');
-        if (await pathExists(to)) throw new Error('The destination already exists');
-        await mkdir(dirname(to), { recursive: true });
-        await rename(from, to);
-        if (record.mainFile === params.from || record.mainFile?.startsWith(params.from + '/')) {
-          record.mainFile = params.to + record.mainFile.slice(params.from.length);
-          const settings = await readProjectSettings(record.path);
-          await writeProjectSettings(record.path, { ...settings, mainFile: record.mainFile });
-          await registry.upsert(record);
-        }
-        return {
-          from: params.from,
-          to: params.to,
-          tree: await scanProject(record.path, record.mainFile),
-        };
+        return await renameProjectEntry(record, params.from, params.to);
       }
       case 'deleteFile': {
         const record = await loadProject(params.id);
-        await moveToSystemTrash(record.path, params.path, dependencies.trash);
-        if (record.mainFile === params.path || record.mainFile?.startsWith(params.path + '/')) {
-          const scanned = await scanProject(record.path, undefined);
-          record.mainFile = detectMainFile(scanned.files);
-          const settings = await readProjectSettings(record.path);
-          await writeProjectSettings(record.path, { ...settings, mainFile: record.mainFile });
-          await registry.upsert(record);
-        }
-        return { systemTrash: true, tree: await scanProject(record.path, record.mainFile) };
+        return await trashProjectEntry(record, params.path);
       }
       case 'settings': {
         const record = await loadProject(params.id);
@@ -1324,7 +1327,10 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
       }
       case 'chatState': {
         const record = await loadProject(params.id);
-        return agentChat.state(record, params);
+        return {
+          ...(await agentChat.state(record, params)),
+          proposals: proposals.list(record.id),
+        };
       }
       case 'chatSend': {
         const record = await loadProject(params.id);
@@ -1402,18 +1408,220 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
         if (proposal === undefined) throw new Error('This proposal is no longer available');
         return await applyProposalToProject(proposal, params.selections);
       }
+      case 'applyProposals': {
+        const record = await loadProject(params.id);
+        const filterIds = Array.isArray(params.proposalIds) ? new Set(params.proposalIds) : null;
+        const selected = proposals
+          .list(record.id)
+          .map((item) => proposals.get(item.id))
+          .filter((item) => item && item.files.length > 0 && (!filterIds || filterIds.has(item.id)))
+          .sort((a, b) => a.createdAt - b.createdAt);
+        if (selected.length === 0) {
+          return {
+            applied: [],
+            backup: null,
+            backupId: null,
+            remaining: proposals.list(record.id),
+          };
+        }
+        const byPath = new Map();
+        for (const proposal of selected) {
+          for (const file of proposal.files) {
+            byPath.set(file.path, file);
+          }
+        }
+        const changes = [];
+        for (const file of byPath.values()) {
+          const current = await currentBytes(record.path, file.path);
+          if (hash(current) !== file.baseHash)
+            throw new Error(`文件已变化，请重新生成建议 ${file.path}`);
+          changes.push({
+            path: file.path,
+            expectedHash: file.baseHash,
+            bytes: Buffer.from(file.targetText, 'utf8'),
+          });
+        }
+        const result = await applyTransaction(record.path, record.mainFile, changes, 'ai-apply');
+        for (const proposal of selected) proposals.remove(proposal.id);
+        return {
+          ...result,
+          backupId: result.backup ? basename(result.backup.path) : null,
+          remaining: proposals.list(record.id),
+        };
+      }
+      case 'discardProposals': {
+        const record = await loadProject(params.id);
+        const filterIds = Array.isArray(params.proposalIds) ? new Set(params.proposalIds) : null;
+        let discarded = 0;
+        for (const item of proposals.list(record.id)) {
+          if (!filterIds || filterIds.has(item.id)) {
+            if (proposals.remove(item.id)) discarded++;
+          }
+        }
+        return { discarded, remaining: proposals.list(record.id) };
+      }
+      case 'undoBackup': {
+        const record = await loadProject(params.id);
+        if (typeof params.backupId !== 'string' || !/^[a-zA-Z0-9-]+$/.test(params.backupId))
+          throw new Error('Invalid backup id');
+        if (!Array.isArray(params.paths) || params.paths.length === 0)
+          throw new Error('请选择需要撤销的文件');
+        const backupRoot = await resolveExistingInside(
+          record.path,
+          '.inleaf/backups/' + params.backupId,
+        );
+        const filesRoot = (await pathExists(join(backupRoot, 'files')))
+          ? join(backupRoot, 'files')
+          : backupRoot;
+        const uniquePaths = [...new Set(params.paths.map((item) => assertEditablePath(item)))];
+        const changes = [];
+        for (const path of uniquePaths) {
+          const current = await currentBytes(record.path, path);
+          const expectedHash = hash(current);
+          const backupTarget = resolveInside(filesRoot, path);
+          const bytes = (await pathExists(backupTarget)) ? await readFile(backupTarget) : null;
+          if (current === null && bytes === null) continue;
+          changes.push({ path, expectedHash, bytes });
+        }
+        const result = await applyTransaction(record.path, record.mainFile, changes, 'ai-undo');
+        const tree = await scanProject(record.path, record.mainFile);
+        const settings = await readProjectSettings(record.path);
+        const detected = detectMainFile(tree.files, settings.mainFile);
+        if (detected !== record.mainFile) {
+          record.mainFile = detected;
+          await writeProjectSettings(record.path, { ...settings, mainFile: detected });
+          await registry.upsert(record);
+        }
+        return {
+          ...result,
+          deleted: changes.filter((change) => change.bytes === null).map((change) => change.path),
+          tree,
+          project: projectView(record, settings),
+        };
+      }
       default:
         throw new Error(`Unknown action: ${String(action)}`);
     }
+  }
+
+  async function createProjectFolder(record, pathArg) {
+    const path = assertEditablePath(pathArg);
+    const target = await safeTarget(record.path, path);
+    if (await pathExists(target)) throw new Error('That folder or file already exists');
+    await mkdir(dirname(target), { recursive: true });
+    await mkdir(target);
+    return { path, tree: await scanProject(record.path, record.mainFile) };
+  }
+
+  async function renameProjectEntry(record, fromArg, toArg) {
+    const fromClean = assertEditablePath(fromArg);
+    const toClean = assertEditablePath(toArg);
+    const from = await safeTarget(record.path, fromClean);
+    const to = await safeTarget(record.path, toClean);
+    if (toClean.startsWith(fromClean + '/'))
+      throw new Error('Cannot move a folder inside itself');
+    if (await pathExists(to)) throw new Error('The destination already exists');
+    await mkdir(dirname(to), { recursive: true });
+    await rename(from, to);
+    if (record.mainFile === fromClean || record.mainFile?.startsWith(fromClean + '/')) {
+      record.mainFile = toClean + record.mainFile.slice(fromClean.length);
+      const settings = await readProjectSettings(record.path);
+      await writeProjectSettings(record.path, { ...settings, mainFile: record.mainFile });
+      await registry.upsert(record);
+    }
+    return {
+      from: fromClean,
+      to: toClean,
+      mainFile: record.mainFile,
+      tree: await scanProject(record.path, record.mainFile),
+    };
+  }
+
+  async function trashProjectEntry(record, pathArg) {
+    const clean = assertEditablePath(pathArg);
+    await moveToSystemTrash(record.path, clean, dependencies.trash);
+    const scanned = await scanProject(record.path, record.mainFile);
+    const settings = await readProjectSettings(record.path);
+    if (record.mainFile === clean || record.mainFile?.startsWith(clean + '/')) {
+      record.mainFile = detectMainFile(scanned.files);
+      await writeProjectSettings(record.path, { ...settings, mainFile: record.mainFile });
+      await registry.upsert(record);
+    }
+    return {
+      path: clean,
+      systemTrash: true,
+      tree: scanned,
+      project: projectView(record, settings),
+    };
+  }
+
+  async function resolvePdfPath(project, requestedPath) {
+    if (typeof requestedPath === 'string' && requestedPath.trim()) {
+      const clean = cleanRelativePath(requestedPath.trim());
+      await resolveExistingInside(project.path, clean);
+      return clean;
+    }
+    const lastPdf = lastCompile.get(project.id)?.pdfFile;
+    if (lastPdf && (await pathExists(resolveInside(project.path, lastPdf)))) return lastPdf;
+    if (project.mainFile) {
+      const stemPdf = project.mainFile.replace(/\.[^.]+$/, '.pdf');
+      if (stemPdf !== project.mainFile && (await pathExists(resolveInside(project.path, stemPdf)))) {
+        return stemPdf;
+      }
+    }
+    const scanned = await scanProject(project.path, project.mainFile);
+    const firstPdf = scanned.files.find((file) => /\.pdf$/i.test(file.path))?.path;
+    if (firstPdf) return firstPdf;
+    throw new Error('项目中还没有 PDF 文件，请先运行 compile 或指定 path。');
+  }
+
+  async function inspectPdfResult(project, args = {}) {
+    const pdfRelPath = await resolvePdfPath(project, args.path);
+    const absPdfPath = await resolveExistingInside(project.path, pdfRelPath);
+    const rendered = await renderPdfPages(absPdfPath, {
+      page: args.page,
+      pages: args.pages,
+      dpi: args.dpi,
+    });
+    const textSections = rendered.pages
+      .map((p) => `[Page ${p.page}]\n${p.text || '(no extractable text)'}`)
+      .join('\n\n');
+    return {
+      ok: true,
+      summary: `Rendered ${rendered.pages.length} page(s) from ${pdfRelPath} (total ${rendered.pageCount ?? '?'} pages).`,
+      detail: textSections,
+      data: {
+        path: pdfRelPath,
+        pageCount: rendered.pageCount,
+        renderedPages: rendered.pages.map((p) => p.page),
+        images: rendered.pages.map((p) => ({
+          page: p.page,
+          label: `${pdfRelPath}#page=${p.page}`,
+          width: p.width,
+          height: p.height,
+          mimeType: p.mimeType,
+          dataUrl: p.dataUrl,
+        })),
+      },
+    };
   }
 
   async function toolExecute(args, exec) {
     const paperId = chatSessions.get(exec?.agent?.id);
     if (paperId) {
       if (
-        !['tree', 'read', 'compile', 'diagnostics', 'propose_edit', 'proposals'].includes(
-          args.action,
-        )
+        ![
+          'tree',
+          'read',
+          'inspect_pdf',
+          'compile',
+          'diagnostics',
+          'propose_edit',
+          'proposals',
+          'rename',
+          'create_folder',
+          'trash',
+        ].includes(args.action)
       )
         throw new Error('此操作不属于当前论文写作会话');
       args = { ...args, projectId: paperId };
@@ -1470,6 +1678,24 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
     }
     if (action === 'read') {
       const project = await record();
+      if (!args.path) throw new Error('请提供要读取的文件 path');
+      if (/\.pdf$/i.test(args.path)) return await inspectPdfResult(project, args);
+      if (isSupportedImagePath(args.path)) {
+        const clean = cleanRelativePath(args.path);
+        const absImg = await resolveExistingInside(project.path, clean);
+        const img = await readImageDataUrl(absImg);
+        return {
+          ok: true,
+          summary: `Read image ${clean} (${img.size} bytes).`,
+          detail: 'Image attached for visual inspection.',
+          data: {
+            path: clean,
+            size: img.size,
+            mimeType: img.mimeType,
+            images: [{ label: clean, mimeType: img.mimeType, dataUrl: img.dataUrl }],
+          },
+        };
+      }
       const read = await readProjectFile(project.path, args.path, config.maxFileBytes);
       if (read.binary) throw new Error('That file is binary and cannot be read as text');
       return {
@@ -1478,6 +1704,9 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
         detail: read.text,
         data: { path: args.path, size: read.size, mtimeMs: read.mtimeMs },
       };
+    }
+    if (action === 'inspect_pdf') {
+      return await inspectPdfResult(await record(), args);
     }
     if (action === 'compile') {
       const project = await record();
@@ -1522,20 +1751,32 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
     }
     if (action === 'propose_edit') {
       const project = await record();
-      const materialized = await materializeEdits(project.path, [
-        {
-          path: args.path,
-          content: args.content,
-          summary: args.summary,
-        },
-      ]);
+      const requestedEdits =
+        Array.isArray(args.edits) && args.edits.length > 0
+          ? args.edits.map((edit) => ({
+              path: edit.path,
+              content: edit.content,
+              summary: edit.summary ?? args.summary,
+            }))
+          : [
+              {
+                path: args.path,
+                content: args.content,
+                summary: args.summary,
+              },
+            ];
+      const materialized = await materializeEdits(project.path, requestedEdits);
       if (materialized.files.length === 0) {
         throw new Error(
           materialized.rejected[0]?.reason ??
             'The proposed content is identical to the current file',
         );
       }
-      const file = materialized.files[0];
+      const primaryFile = materialized.files[0];
+      const fileSummary =
+        materialized.files.length === 1
+          ? primaryFile.path
+          : `${materialized.files.length} files (${materialized.files.map((f) => f.path).join(', ')})`;
       const proposal = proposals.add({
         id: randomUUID(),
         projectId: project.id,
@@ -1543,21 +1784,27 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
         agentId: exec?.agent?.id || null,
         createdAt: Date.now(),
         model: 'agent',
-        message: args.summary ?? `Proposed an edit to ${file.path}.`,
+        message: args.summary ?? `Proposed edits to ${fileSummary}.`,
         notes: [],
         scope: 'agent',
-        files: [file],
+        files: materialized.files,
         rejected: materialized.rejected,
       });
+      const totalAdditions = materialized.files.reduce((sum, f) => sum + f.additions, 0);
+      const totalDeletions = materialized.files.reduce((sum, f) => sum + f.deletions, 0);
       return {
         ok: true,
-        summary: `Proposed an edit to ${file.path} (+${file.additions} −${file.deletions}). Review and apply it in the inleaf panel; nothing has been written yet.`,
-        detail: unifiedDiff(file.baseText, file.targetText).slice(0, 24_000),
+        summary: `Proposed an edit to ${fileSummary} (+${totalAdditions} −${totalDeletions}). Review and apply it in the inleaf panel; nothing has been written yet.`,
+        detail: materialized.files
+          .map((file) => unifiedDiff(file.baseText, file.targetText))
+          .join('\n')
+          .slice(0, 24_000),
         data: {
           proposalId: proposal.id,
-          path: file.path,
-          additions: file.additions,
-          deletions: file.deletions,
+          path: primaryFile.path,
+          paths: materialized.files.map((file) => file.path),
+          additions: totalAdditions,
+          deletions: totalDeletions,
         },
       };
     }
@@ -1573,6 +1820,40 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
           )
           .join('\n'),
         data: { proposals: list },
+      };
+    }
+    if (action === 'rename') {
+      const project = await record();
+      if (!args.from || !args.to) throw new Error('请提供要重命名/移动的源路径 from 和目标路径 to');
+      const result = await renameProjectEntry(project, args.from, args.to);
+      return {
+        ok: true,
+        summary: `Renamed ${result.from} to ${result.to}.`,
+        data: { from: result.from, to: result.to, mainFile: result.mainFile },
+      };
+    }
+    if (action === 'create_folder') {
+      const project = await record();
+      if (!args.path) throw new Error('请提供要创建的文件夹路径 path');
+      const result = await createProjectFolder(project, args.path);
+      return {
+        ok: true,
+        summary: `Created folder ${result.path}.`,
+        data: { path: result.path },
+      };
+    }
+    if (action === 'trash') {
+      const project = await record();
+      if (!args.path) throw new Error('请提供要移入废纸篓的路径 path');
+      const result = await trashProjectEntry(project, args.path);
+      return {
+        ok: true,
+        summary: `Moved ${result.path} to system Trash.`,
+        data: {
+          path: result.path,
+          systemTrash: true,
+          mainFile: result.project.mainFile,
+        },
       };
     }
     throw new Error(`Unknown inleaf action: ${action}`);
@@ -1593,7 +1874,7 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
             );
             const font = /^fonts\/KaTeX_[A-Za-z0-9_-]+\.(?:woff2|woff|ttf)$/.test(asset);
             const name = asset;
-            if (!font && !['app.js', 'pdf.worker.mjs', 'index.html'].includes(name))
+            if (!font && !['app.js', 'pdf.worker.mjs', 'index.html', 'icon.svg'].includes(name))
               return json(response, 404, { ok: false });
             try {
               const target = join(ASSET_DIR, name);
@@ -1605,9 +1886,11 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
                     : name.endsWith('.woff')
                       ? 'font/woff'
                       : 'font/ttf'
-                  : name.endsWith('.html')
-                    ? 'text/html; charset=utf-8'
-                    : 'text/javascript; charset=utf-8',
+                  : name.endsWith('.svg')
+                    ? 'image/svg+xml; charset=utf-8'
+                    : name.endsWith('.html')
+                      ? 'text/html; charset=utf-8'
+                      : 'text/javascript; charset=utf-8',
                 'content-length': info.size,
                 'cache-control': 'no-store',
                 'x-content-type-options': 'nosniff',
@@ -1647,6 +1930,11 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
                 'chatCancel',
                 'verifyCitation',
                 'cancelCitationVerify',
+                'pickDirectory',
+                'models',
+                'modelInfo',
+                'bootstrap',
+                'recent',
               ].includes(body.action)
                 ? await dispatch(body.action, params)
                 : await locked(params.id ?? proposalProject ?? 'registry', () =>
@@ -1674,9 +1962,8 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
             try {
               const url = new URL(request.url, 'http://localhost');
               const record = await loadProject(url.searchParams.get('id'));
-              const result = lastCompile.get(record.id);
               const settings = await readProjectSettings(record.path);
-              const pdfFile = result?.pdfFile ?? settings.lastCompile?.pdfFile;
+              const pdfFile = await resolveProjectPdfFile(record, settings);
               if (pdfFile === undefined)
                 return json(response, 404, {
                   ok: false,
@@ -1769,8 +2056,7 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
               const relativePath = url.searchParams.get('path');
               const target = await resolveExistingInside(record.path, relativePath);
               const info = await stat(target);
-              if (!info.isFile() || info.size > 24 * 1024 * 1024)
-                throw new Error('File is not previewable');
+              if (!info.isFile()) throw new Error('File is not previewable');
               const ext = extname(target).toLowerCase();
               const types = {
                 '.png': 'image/png',
@@ -1808,7 +2094,7 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
         toolsCtx.tools.register({
           name: 'inleaf',
           description:
-            'Work with a local LaTeX project through inleaf: list/open projects, inspect the file tree, read source, compile locally, inspect diagnostics, view pending proposals, or submit a complete-file edit for review. propose_edit only creates a reviewable diff; it never writes to disk. Only the person can apply or reject a proposal in the inleaf panel. Read the file first, preserve its preamble and structure, and include complete new file content when proposing.',
+            'Work with a local LaTeX project through inleaf: list/open projects, inspect the file tree, read source/images, visually inspect rendered PDF pages (inspect_pdf or read on .pdf), compile locally, inspect diagnostics, view pending proposals, submit edits via propose_edit for review, or manage files/folders (rename, create_folder, trash). Prefer propose_edit for manuscript edits so the user can review before applying.',
           parameters: {
             type: 'object',
             additionalProperties: false,
@@ -1820,10 +2106,14 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
                   'open',
                   'tree',
                   'read',
+                  'inspect_pdf',
                   'compile',
                   'diagnostics',
                   'propose_edit',
                   'proposals',
+                  'rename',
+                  'create_folder',
+                  'trash',
                 ],
                 description: 'The operation to perform.',
               },
@@ -1835,12 +2125,51 @@ export function apply(ctx, rawConfig = {}, dependencies = {}) {
               path: {
                 type: 'string',
                 description:
-                  'Project-relative path for opening or reading a source file, or for propose_edit.',
+                  'Project-relative path for opening, creating a folder, moving to trash, reading a source/PDF/image file, or propose_edit.',
+              },
+              from: {
+                type: 'string',
+                description: 'Source project-relative path for rename.',
+              },
+              to: {
+                type: 'string',
+                description: 'Destination project-relative path for rename.',
+              },
+              page: {
+                type: 'integer',
+                minimum: 1,
+                description: '1-based PDF page number to render when using inspect_pdf or reading a .pdf.',
+              },
+              pages: {
+                type: 'array',
+                items: { type: 'integer', minimum: 1 },
+                description: 'Optional list of 1-based PDF page numbers to render (up to 5 pages per call).',
+              },
+              dpi: {
+                type: 'integer',
+                minimum: 72,
+                maximum: 300,
+                description: 'Optional render resolution in DPI for inspect_pdf (default 150).',
               },
               content: {
                 type: 'string',
                 description:
                   'Complete proposed file content; used only by propose_edit and never written directly.',
+              },
+              edits: {
+                type: 'array',
+                description:
+                  'Optional batch of complete-file edits for propose_edit when updating multiple files together.',
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    path: { type: 'string' },
+                    content: { type: 'string' },
+                    summary: { type: 'string' },
+                  },
+                  required: ['path', 'content'],
+                },
               },
               summary: {
                 type: 'string',

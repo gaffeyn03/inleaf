@@ -4,4 +4,5 @@
       config:
         compileTimeoutMs: 180000
         maxFileBytes: 2097152
+        editorMaxFileBytes: 0
         aiContextChars: 110000

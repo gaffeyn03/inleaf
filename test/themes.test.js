@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { themes, getTheme, readTheme, saveTheme } from '../src/themes.js';
+import { themes, getTheme, readTheme, saveTheme, themeVariables } from '../src/themes.js';
 
 function contrast(a, b) {
   const luminance = (hex) => {
@@ -17,6 +17,9 @@ function contrast(a, b) {
 
 test('all themes keep body, secondary text, LaTeX syntax and primary controls readable', () => {
   for (const theme of themes) {
+    const vars = themeVariables(theme);
+    assert.ok(vars['--activeLine-bg'].includes('transparent'), `${theme.id} translucent activeLine`);
+    assert.ok(vars['--selection-focused'], `${theme.id} focused selection`);
     const c = theme.colors;
     const pairs = [
       ...['ink', 'muted'].flatMap((fg) =>

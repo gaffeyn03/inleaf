@@ -123,9 +123,12 @@ test('DSH uses a configured model, pins tools to the paper and preserves review-
     });
     const handle = h.handles.get(state.sessionId);
     assert.deepEqual(handle.agent.model.current(), { provider: 'configured', model: 'writer' });
-    assert.deepEqual(handle.restricted, ['inleaf', 'web_search', 'web_fetch']);
+    assert.equal(handle.restricted, undefined);
     handle.tool.execute({ action: 'read', path: 'main.tex', projectId: 'other' });
+    handle.tool.execute({ action: 'inspect_pdf', page: 1, projectId: 'other' });
     assert.equal(h.executions[0].projectId, 'paper');
+    assert.equal(h.executions[1].projectId, 'paper');
+    assert.equal((await h.chat.state(project)).activity, '正在渲染 PDF 页面…');
     assert.throws(() => handle.tool.execute({ action: 'applyProposal' }), /不属于/);
     assert.match(h.contexts[0], /仅处理选区/);
     assert.match(h.contexts[0], /draft/);
@@ -140,7 +143,9 @@ test('DSH uses a configured model, pins tools to the paper and preserves review-
     assert.equal(handle.agent.model.current().model, 'editor');
     assert.equal(handle.agent.model.current().reasoningEffort, 'high');
     await h.chat.cancel(project);
-    assert.equal((await h.chat.state(project)).running, false);
+    const canceled = await h.chat.state(project);
+    assert.equal(canceled.running, false);
+    assert.equal(canceled.activity, '');
   } finally {
     await h.chat.dispose();
   }

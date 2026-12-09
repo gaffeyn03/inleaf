@@ -135,21 +135,59 @@ export default function Pdf({ url, Icon, onReverse, targetPage }) {
   const anchorRef = useRef(null);
   const pendingWheelRef = useRef(null);
   const frameRef = useRef(0);
+  const scrollRafRef = useRef(0);
+  const lastBaseUrlRef = useRef('');
+  const activeDocTaskRef = useRef(null);
+  const restoreScrollRef = useRef(null);
   useEffect(() => {
     if (!url) return;
+    const baseUrl = url
+      .replace(/([?&])v=[^&]*(&?)/, (_, p, s) => (s ? p : ''))
+      .replace(/[?&]$/, '');
+    const sameFile = !!baseUrl && baseUrl === lastBaseUrlRef.current;
+    lastBaseUrlRef.current = baseUrl;
     setError('');
-    setDocument(null);
+    if (!sameFile) {
+      setDocument(null);
+      setPage(1);
+      restoreScrollRef.current = null;
+      activeDocTaskRef.current?.destroy();
+      activeDocTaskRef.current = null;
+    } else if (scroll.current) {
+      restoreScrollRef.current = {
+        top: scroll.current.scrollTop,
+        left: scroll.current.scrollLeft,
+      };
+    }
     const task = getDocument({ url });
     let active = true;
     task.promise
       .then(async (pdf) => {
         const first = await pdf.getPage(1);
-        if (active) {
-          setDocument(pdf);
-          const viewport = first.getViewport({ scale: 1 });
-          setNaturalWidth(viewport.width);
-          setNaturalHeight(viewport.height);
-          setPage(1);
+        if (!active) {
+          task.destroy();
+          return;
+        }
+        const previousTask = activeDocTaskRef.current;
+        activeDocTaskRef.current = task;
+        const viewport = first.getViewport({ scale: 1 });
+        setNaturalWidth(viewport.width);
+        setNaturalHeight(viewport.height);
+        setDocument(pdf);
+        setPage((current) => (sameFile ? Math.min(current, pdf.numPages) : 1));
+        if (previousTask && previousTask !== task) previousTask.destroy();
+        if (sameFile && restoreScrollRef.current) {
+          const saved = restoreScrollRef.current;
+          restoreScrollRef.current = null;
+          requestAnimationFrame(() => {
+            const root = scroll.current;
+            if (!root) return;
+            const behavior = root.style.scrollBehavior;
+            root.style.scrollBehavior = 'auto';
+            root.scrollTop = saved.top;
+            root.scrollLeft = saved.left;
+            root.style.scrollBehavior = behavior;
+          });
         }
       })
       .catch((error) => {
@@ -157,9 +195,17 @@ export default function Pdf({ url, Icon, onReverse, targetPage }) {
       });
     return () => {
       active = false;
-      task.destroy();
+      if (activeDocTaskRef.current !== task) task.destroy();
     };
   }, [url]);
+  useEffect(
+    () => () => {
+      activeDocTaskRef.current?.destroy();
+      activeDocTaskRef.current = null;
+      if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
+    },
+    [],
+  );
   useEffect(() => {
     const observer = new ResizeObserver(() => {
       const element = scroll.current;
@@ -350,7 +396,12 @@ export default function Pdf({ url, Icon, onReverse, targetPage }) {
             else setPageText(String(page));
           }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') {
+            if (
+              event.key === 'Enter' &&
+              !event.nativeEvent.isComposing &&
+              event.nativeEvent.keyCode !== 229 &&
+              event.key !== 'Process'
+            ) {
               jump(pageText);
             } else if (event.key === 'Escape') {
               setPageText(String(page));
@@ -412,13 +463,16 @@ export default function Pdf({ url, Icon, onReverse, targetPage }) {
           else fitScreen();
         }}
         onScroll={() => {
-          const root = scroll.current;
-          const top = root.getBoundingClientRect().top;
-          const pages = [...root.querySelectorAll('[data-pdf-page]')];
-          const current = pages.find(
-            (element) => element.getBoundingClientRect().bottom > top + 80,
-          );
-          if (current) setPage(Number(current.dataset.pdfPage));
+          if (scrollRafRef.current) return;
+          scrollRafRef.current = requestAnimationFrame(() => {
+            scrollRafRef.current = 0;
+            const root = scroll.current;
+            if (!root) return;
+            const top = root.getBoundingClientRect().top + Math.min(120, root.clientHeight * 0.3);
+            const pages = [...root.querySelectorAll('[data-pdf-page]')];
+            const current = pages.find((element) => element.getBoundingClientRect().bottom > top);
+            if (current) setPage(Number(current.dataset.pdfPage));
+          });
         }}
       >
         {error && <div className="il-notice error">PDF 加载失败 · {error}</div>}
@@ -426,7 +480,7 @@ export default function Pdf({ url, Icon, onReverse, targetPage }) {
         {document &&
           Array.from({ length: document.numPages }, (_, index) => (
             <Page
-              key={`${url}:${index}`}
+              key={index}
               document={document}
               number={index + 1}
               scale={scale}

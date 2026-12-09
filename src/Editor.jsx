@@ -136,8 +136,32 @@ export default function Editor({
   const states = useRef(new Map());
   const currentPath = useRef(null);
   const programmatic = useRef(false);
+  const lastEmittedText = useRef(text);
+  const lastSelectionKey = useRef('');
+  const dragging = useRef(false);
   const latest = useRef({});
   latest.current = { onChange, onSelection, onGoToLine, onCompile, symbols };
+  const emitSelection = (state, force = false) => {
+    if (!state) return;
+    const { from, to } = state.selection.main;
+    const searching = searchPanelOpen(state);
+    const startLine = state.doc.lineAt(from).number;
+    const endLine = state.doc.lineAt(to).number;
+    const selKey = `${currentPath.current}:${from === to ? 'c' : 'r'}:${from === to ? '' : `${from}:${to}`}:${searching ? 1 : 0}:${dragging.current ? 1 : 0}:${startLine}:${endLine}`;
+    if (force || selKey !== lastSelectionKey.current) {
+      lastSelectionKey.current = selKey;
+      latest.current.onSelection({
+        path: currentPath.current,
+        start: from,
+        end: to,
+        text: from === to ? '' : state.sliceDoc(from, to),
+        searching,
+        dragging: dragging.current,
+        startLine,
+        endLine,
+      });
+    }
+  };
   const editable = useRef(new Compartment());
   const appearance = useRef(new Compartment());
   const settings = () => [
@@ -241,19 +265,16 @@ export default function Editor({
           ],
         }),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged && !programmatic.current)
-            latest.current.onChange(update.state.doc.toString());
-          if (update.selectionSet || update.docChanged) {
+          if (update.docChanged && !programmatic.current) {
+            const nextText = update.state.doc.toString();
+            lastEmittedText.current = nextText;
+            latest.current.onChange(nextText);
+          }
+          const searchingChanged =
+            searchPanelOpen(update.state) !== searchPanelOpen(update.startState);
+          if (update.selectionSet || update.docChanged || searchingChanged) {
             const { from, to } = update.state.selection.main;
-            latest.current.onSelection({
-              path: currentPath.current,
-              start: from,
-              end: to,
-              text: update.state.sliceDoc(from, to),
-              searching: searchPanelOpen(update.state),
-              startLine: update.state.doc.lineAt(from).number,
-              endLine: update.state.doc.lineAt(to).number,
-            });
+            emitSelection(update.state, update.docChanged && from !== to);
           }
         }),
       ],
@@ -262,6 +283,22 @@ export default function Editor({
     const instance = new EditorView({ state: create(text), parent: container.current });
     view.current = instance;
     currentPath.current = path;
+    const stopDragging = () => {
+      if (!dragging.current) return;
+      dragging.current = false;
+      window.removeEventListener('pointerup', stopDragging, true);
+      window.removeEventListener('pointercancel', stopDragging, true);
+      window.removeEventListener('blur', stopDragging);
+      if (view.current === instance) emitSelection(instance.state);
+    };
+    const onPointerDown = (event) => {
+      if (event.button !== 0) return;
+      dragging.current = true;
+      window.addEventListener('pointerup', stopDragging, true);
+      window.addEventListener('pointercancel', stopDragging, true);
+      window.addEventListener('blur', stopDragging);
+    };
+    instance.contentDOM.addEventListener('pointerdown', onPointerDown);
     editorRef.current = {
       jump(line) {
         const target = instance.state.doc.line(
@@ -288,9 +325,15 @@ export default function Editor({
       },
     };
     return () => {
+      dragging.current = false;
+      instance.contentDOM.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointerup', stopDragging, true);
+      window.removeEventListener('pointercancel', stopDragging, true);
+      window.removeEventListener('blur', stopDragging);
       states.current.clear();
       instance.destroy();
       editorRef.current = null;
+      latest.current.onSelection(null);
     };
   }, []);
   useLayoutEffect(() => {
@@ -299,16 +342,34 @@ export default function Editor({
     if (currentPath.current !== path) {
       states.current.set(currentPath.current, instance.state);
       const previous = states.current.get(path);
+      lastEmittedText.current = text;
+      lastSelectionKey.current = '';
       instance.setState(previous?.doc.toString() === text ? previous : create(text));
       currentPath.current = path;
       latest.current.onSelection(null);
-    } else if (instance.state.doc.toString() !== text) {
+    } else if (text !== lastEmittedText.current && instance.state.doc.toString() !== text) {
+      const { scrollTop, scrollLeft } = instance.scrollDOM;
+      const sel = instance.state.selection.main;
+      const anchor = Math.min(sel.anchor, text.length);
+      const head = Math.min(sel.head, text.length);
       programmatic.current = true;
+      lastEmittedText.current = text;
       try {
-        instance.dispatch({ changes: { from: 0, to: instance.state.doc.length, insert: text } });
+        instance.dispatch({
+          changes: { from: 0, to: instance.state.doc.length, insert: text },
+          selection: { anchor, head },
+        });
       } finally {
         programmatic.current = false;
       }
+      requestAnimationFrame(() => {
+        if (view.current === instance) {
+          instance.scrollDOM.scrollTop = scrollTop;
+          instance.scrollDOM.scrollLeft = scrollLeft;
+        }
+      });
+    } else {
+      lastEmittedText.current = text;
     }
   }, [path, text]);
   useLayoutEffect(() => {

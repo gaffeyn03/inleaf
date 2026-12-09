@@ -1,110 +1,138 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/05d8f517-60e8-41ff-ae38-3fe51617cf1c">
-    <img src="https://github.com/user-attachments/assets/64f7b4e0-c938-4d7b-b959-8d9e986b351d" width="88" alt="inleaf">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/inleaf-white.svg">
+    <img src="assets/brand/inleaf-color.svg" width="88" alt="inleaf">
   </picture>
 </p>
 
 <h1 align="center">inleaf</h1>
-<p align="center">把 Overleaf 与 Prism 的 LaTeX 写作体验带到本地。</p>
+<p align="center"><strong>本地优先的 AI LaTeX 论文写作工作台</strong><br>支持 ChatGPT / Codex（macOS 独立桌面应用与本地网页端）以及 DeepSeek Harness（DSH）</p>
 
-[下载](https://github.com/gaffeyn03/inleaf/releases/latest) · [使用说明](docs/workbench.md) · [GPT / Codex 版](chatgpt/README.md)
+<p align="center">
+  <a href="https://github.com/gaffeyn03/inleaf/releases/latest">下载安装包</a> ·
+  <a href="chatgpt/README.md">ChatGPT / Codex 指南</a> ·
+  <a href="docs/workbench.md">快捷键与技术说明</a>
+</p>
 
-inleaf 是一个本地 LaTeX 写作工作台，支持 DeepSeek Harness（DSH）和 GPT / Codex。打开普通论文文件夹，在同一界面编辑源码、预览 PDF、与 Agent 对话。源文件保存在本机，日常编辑和编译可离线完成。
+---
 
-![当前工作台：文件树、LaTeX 编辑与本地 PDF 预览](https://github.com/user-attachments/assets/f43b55e5-824f-439c-a385-da03cbc2fc54)
+**inleaf** 把流畅的 LaTeX 编辑、实时编译预览、AI 论文对话、排版视觉检查、文献防幻觉核验与 Overleaf 协作整合到本地文件夹工作流中。所有 `.tex`、`.bib` 与图表都在你自己的硬盘里，日常编辑和编译可完全离线运行，不强制绑定任何云端托管服务。
 
-## 功能
+![inleaf 工作台：项目文件树、LaTeX 源码编辑与本地 PDF 实时预览](docs/workspace.jpg)
 
-| 功能          | 内容                                                                                   |
-| ------------- | -------------------------------------------------------------------------------------- |
-| 文件管理      | 系统文件夹选择器，新建文件和文件夹，✓ / Enter 创建、× / Esc 取消，导入、重命名、复制、剪切、粘贴、移到系统废纸篓     |
-| 编辑器        | 多文件标签、语法高亮与补全、自动保存、搜索替换、跨文件搜索、章节大纲、常用快捷键       |
-| 编译预览      | 本地 LaTeX 编译、实时编译开关、PDF 缩放与 SyncTeX 双向定位，预览页内查看日志和修复错误 |
-| AI 写作       | 项目对话与历史、模型和思考强度选择，读取论文、解释公式、修改格式、润色和编译排错       |
-| 修改确认      | AI 修改先展示 Diff，可选择片段应用或拒绝，应用前创建恢复点                             |
-| 文献核验      | 逐条或批量检查疑似幻觉引用，独立选择核验模型，查看字段对照和来源                       |
-| Overleaf 协作 | 导出 ZIP 上传，下载 source ZIP 后导回，三方比较、处理冲突并更新本地项目                |
-| 写作工具      | 公式源码与渲染对照、版本快照、本地笔记、六种主题，可调整和收起左侧栏                   |
-| 资源预览      | 图片和 PDF 在中间文件标签打开，图片支持滚轮缩放与拖动平移                              |
+## 核心亮点
 
-## Agent 对话
+- **原生独立的桌面体验**：在 macOS 上可一键打包为基于系统 WebKit（`WKWebView`）的 `/Applications/inleaf.app` 独立窗口应用，带绿叶图标与状态栏菜单，不依赖外部浏览器标签页；也可通过 `http://127.0.0.1:4399` 在任意系统浏览器中使用。
+- **即开即写的本地工作台**：支持系统文件夹选择、多文件标签与完整文件树管理（新建、重命名、复制、剪切、粘贴、移至系统废纸篓）、跨文件搜索、章节大纲、KaTeX 公式即时预览，以及 `latexmk` / `XeLaTeX` / `LuaLaTeX` / `pdfLaTeX` / `Tectonic` 编译与 SyncTeX 双向跳转。
+- **真正“看得懂排版”的 AI 助手**：
+  - **ChatGPT / Codex 版**直接复用本机已登录的 ChatGPT / Codex 账号与模型（无需额外填写 API Key），**DSH 版**无缝接入宿主 Agent。
+  - **能直接看 PDF 与截图**：AI 可通过 `inspect_pdf`（或直接 `read` PDF/图片）将编译生成的 PDF 页面渲染为高清图像进行视觉排查（页边距、行号、公式溢出、图表错位一目了然），聊天框也支持直接 **`⌘V` 粘贴截图**或附带图片提问。
+  - **能整理文件结构**：支持由 AI 直接协助新建文件夹（`create_folder`）、重命名/移动（`rename`，同步更新主文件配置）以及清理冗余文件（`trash`）。
+  - **实时进度与可点击响应**：对话中实时展示工具执行进度（如扫描项目、渲染 PDF、编译中、联网检索等），回复支持完整 Markdown、代码块一键复制，点击文件名可直接跳转打开。
+- **可控、可撤销的修改闭环**：
+  - **审阅确认模式（默认）**：AI 通过 `propose_edit` 提交完整 Diff，支持宽屏对比审阅、按文件或按片段勾选应用，也支持全部应用。
+  - **自动应用 + 一键撤销**：可按需开启「自动应用」，每次写入前都会生成带哈希校验的事务备份，随时一键撤销回滚；对话结束后自动刷新文件树、已打开的未修改标签页与最新 PDF 预览。
+- **多源交叉验证文献真伪**：在 `Tools → 文献` 导入 `.bib` 或选区，结合 **Crossref**、**DOI 注册记录**与真实网页检索（Codex 网页检索 / DeepSeek Search & Fetch），由所选模型给出字段逐项对照与原始来源链接，支持批量核验。
+- **Overleaf 往返协作 & 六套精调主题**：支持带发布基准的三方冲突合并（ZIP 导出/导回，保留本地笔记，排除敏感配置），内置 6 套通过高对比度校验的主题（Prism 深色、inleaf 浅色、GitHub 浅色、Nord、暖纸浅色、静夜青灰）。
 
-在左侧“对话”中选择模型和思考强度，直接提问、查看历史或新建会话。Agent 可按需读取项目、解释公式、调整格式和编译排错，修改通过 Diff 确认。DSH 版连接宿主 Agent，GPT 版连接本机 Codex 账号。拖动边界调整侧栏宽度，左上角可整体收起。
+---
 
-![当前对话界面：项目历史、模型选择、思考强度与聊天输入框](https://github.com/user-attachments/assets/cbf70679-67d6-434b-858c-7cd5b1822568)
+## 快速上手
 
-## 逐条核验参考文献
+> **前置环境**：Node.js 22+，以及本机 LaTeX 工具链（若未安装可运行 `npm run setup:tex` 自动配置 TinyTeX）。
 
-在 Tools → 文献中导入 BibTeX 选区、当前 `.bib` 或外部文件，选择模型与思考强度，核验所选条目。
+### 方式一：macOS 原生独立桌面应用（推荐）
 
-- 综合 Crossref、DOI 注册记录和网页检索，优先核对出版社、期刊、会议等官方来源。
-- 由模型结合来源判读题名、作者、年份和 DOI，识别作者缩写、姓名顺序及预印本与正式发表版本差异。
-- 每条结果保留字段对照、判断依据和来源链接。支持批量核验，已展开的详情保持展开。
-
-DSH 版可使用 DeepSeek Search / Fetch 或 DSH 网页服务，GPT 版使用 Codex 内置网页检索，也可复用 DeepSeek 接口。Google Scholar 是补充复核入口。检索不到来源不等于文献虚构，核验结论供作者复核。
-
-![当前文献面板：独立模型与思考强度选择、核验结论和字段对照](https://github.com/user-attachments/assets/8403bb57-e32e-4d6a-83be-5363aba8f4c6)
-
-## 与 Overleaf 往返协作
-
-1. **上传**：点击“Overleaf 协作”，预览文件清单并生成 ZIP，打开 Overleaf 导入，也可下载 ZIP 手动上传。确认创建成功后保存基准。
-2. **协作**：在 Overleaf 中与导师、合作者编辑，完成后下载 source ZIP。
-3. **导回**：在同一入口导入 ZIP，对比发布基准、本地修改和 Overleaf 修改。选择文件、解决冲突，确认后备份并更新本地项目，可选择同步项目名称。
-
-同步通过手动 ZIP 往返完成。本地笔记和 Overleaf 评论分别保留。
-
-## 安装 DSH 版
-
-从 [Releases](https://github.com/gaffeyn03/inleaf/releases/latest) 下载 `dsh-inleaf-*.tgz`，解压并保留目录，运行安装入口。
-
-| 系统        | 安装入口                                             |
-| ----------- | ---------------------------------------------------- |
-| macOS       | 双击 `install.command` 或运行 `sh install.sh`        |
-| Linux       | 运行 `sh install.sh`                                 |
-| Windows x64 | 安装 Node.js 22+，在 PowerShell 运行 `./install.ps1` |
-
-安装器检查并复用现有 LaTeX。缺失时自动下载官方 TinyTeX、核验 SHA-256，安装常用中文、数学、字体和文献宏包，再注册 DSH 插件。安装后在 DSH 插件页启用 inleaf。
-
-运行安装入口才会配置环境。安装到用户目录，无需管理员权限，不修改系统 PATH。首次安装需要联网，特殊模板的额外宏包仍需另装。macOS 可复用 DSH 自带的 Node，其他情况需要 Node.js 22+。
-
-从源码安装：
+需要本机已登录 ChatGPT 客户端或 Codex CLI：
 
 ```sh
 git clone https://github.com/gaffeyn03/inleaf.git
 cd inleaf
-npm run setup
-```
-
-## 启动 GPT / Codex 版
-
-需要 Node.js 22+、已登录且支持 App Server 的 Codex CLI 或桌面客户端。源码目录中运行：
-
-```sh
 npm ci --ignore-scripts
 npm run build
-npm run setup:tex
+npm run setup:tex   # 若本机已有 MacTeX / TeX Live 可跳过
+npm run macos:app
+```
+
+构建完成后会在 `/Applications/inleaf.app` 生成带绿叶图标的独立桌面应用：
+- 双击打开即自动启动本地服务并在原生窗口加载工作台（恢复上次论文目录，也支持把论文文件夹拖放到应用图标上打开）。
+- 遇到 `4399` 端口占用时自动顺延可用端口；支持 `⌘C/V/X/Z`、`⌘R` 刷新、文件导入与 PDF/ZIP 原生保存框；关闭窗口后台保持运行，`⌘Q` 彻底退出。
+
+### 方式二：ChatGPT / Codex 本地网页工作台
+
+适合跨平台（macOS / Linux / Windows）使用，直接在浏览器左栏聊天、右栏写论文：
+
+```sh
 npm run chatgpt:web -- /absolute/path/to/paper
 ```
 
-打开 **[http://127.0.0.1:4399](http://127.0.0.1:4399)**，可直接在工作台聊天、切换模型、查看历史、编译和审阅 Diff。Release 包已包含运行依赖和界面，配置 LaTeX 后可直接运行最后一条命令。
+- 省略路径参数时自动恢复上次打开的论文；加 `--auto-port` 可在端口占用时自动切换端口，也可用 `INLEAF_PORT=4400` 指定端口。
+- 若希望同时在 **ChatGPT / Codex 桌面端对话** 中 `@inleaf` 调用工具联动工作台，可运行：
+  ```sh
+  npm run chatgpt:install -- /absolute/path/to/paper
+  ```
+- 详细配置与说明见 [chatgpt/README.md](chatgpt/README.md)。
 
-也可运行 `npm run chatgpt:install -- /absolute/path/to/paper`，在客户端聊天中选择本地插件。聊天工作目录可单独设置，原始会话由 Codex 管理。客户端侧栏项目归组仍可能需要手动调整。详见 [GPT / Codex 使用说明](chatgpt/README.md)。
+### 方式三：DeepSeek Harness（DSH）插件
 
-## 开发与说明
+从 [Releases](https://github.com/gaffeyn03/inleaf/releases/latest) 下载发布包解压并保留目录，运行对应系统安装入口（源码目录也可直接运行 `npm run setup`）：
+
+| 系统        | 安装方式                                             |
+| ----------- | ---------------------------------------------------- |
+| macOS       | 双击 `install.command` 或终端运行 `sh install.sh`    |
+| Linux       | 运行 `sh install.sh`                                 |
+| Windows x64 | 安装 Node.js 22+ 后在 PowerShell 运行 `./install.ps1` |
+
+安装器会复用现有 LaTeX 或自动拉取带 SHA-256 校验的 TinyTeX，并将插件注册到 DSH。
+
+---
+
+## 界面与工作流一览
+
+<details open>
+<summary><strong>AI 论文对话、文献核验与 Overleaf 协作细节</strong></summary>
+
+1. **AI 对话与视觉排查**
+   - 左侧栏可在文件树（`Files`）与 AI 对话（`对话`）间切换，支持多历史会话切换、新建会话与恢复客户端同项目历史。
+   - 当论文出现格式/行号/溢出等问题时，可直接让模型检查对应 PDF 页码（支持 macOS 原生 `PDFKit` 与 Linux `poppler-utils` 渲染）或直接粘贴截图对比。
+
+![对话界面：多轮历史、模型与思考强度选择、待应用 Diff 与自动应用控制](docs/chat.jpg)
+
+2. **逐条核验参考文献**
+   - 独立选择核验模型与思考强度，自动比对题名、作者缩写/姓名顺序、年份、期刊会议及预印本正式发表版本差异，结论明确区分“已核实 / 信息不一致 / 暂未核实 / 核验失败”，并保留可验证的来源网址。
+
+![文献核验面板：字段逐项对照与来源依据](docs/citations.jpg)
+
+3. **Overleaf ZIP 往返协作**
+   - 点击顶栏「Overleaf 协作」生成受限安全的源码 ZIP（自动排除 `.git`、`.inleaf`、构建缓存与环境变量密钥），支持一键跳转 Overleaf 导入或本地下载，并记录发布基准快照；合作者修改后导回 ZIP 时自动执行三方对比与冲突合并。
+
+</details>
+
+---
+
+## 隐私、备份与数据位置
+
+- **本地回环隔离**：本地 HTTP 服务仅监听 `127.0.0.1`，通过 `Host` / `Origin` 与会话 `HttpOnly Cookie` 校验请求；仅在联网对话或文献核验时向所选模型/检索服务发送必要文本或附图，日常编辑与离线编译不依赖云端。
+- **原子事务与恢复点**：每次应用 AI 修改、撤销或导入 ZIP 前都会备份涉及文件到项目内的 `.inleaf/backups/`，写入失败自动回滚，并在重启时继续恢复未完成事务。
+- **数据位置**：
+  - 项目自身构建缓存、备份与配置：`论文目录/.inleaf/`（Overleaf 发布与文件树默认隐藏/排除）。
+  - ChatGPT 会话缓存：`~/.codex/inleaf/conversations/`（可用 `--chat-folder` 或 `INLEAF_CHAT_HOME` 自定义）。
+  - 桌面应用日志（macOS）：`~/Library/Logs/inleaf.log`。
+
+---
+
+## 开发与测试
 
 ```sh
 npm ci --ignore-scripts
-npm run build
-npm test
-npm run release:pack
+npm run build         # 构建 DSH 模块 (client.js) 与独立工作台产物 (web/)
+npm test              # 运行全量单元测试 (node --test test/*.test.js)
+npm run doctor        # 检查 Node / TeX / Codex 运行环境
+npm run release:pack  # 生成发布归档包及 SHA256SUMS
 ```
 
-- `npm run doctor` 检查环境，`npm run setup:tex` 单独配置 LaTeX。
-- `npm start` 启动基础独立工作台，默认同样使用 **4399**，AI 对话使用 DSH 或 GPT 入口。
-- 当前主要在 macOS + DSH / Codex 上实机验证，Linux 和 Windows 仍需更多实机测试。
-- 编辑与本地编译无需云服务，AI 对话和文献检索需要联网，并将相关输入发送给所选服务。
+更多快捷键与内部接口详情见 [docs/workbench.md](docs/workbench.md) 与 [docs/qa-file-lifecycle.md](docs/qa-file-lifecycle.md)。
 
-[快捷键与数据位置](docs/workbench.md) · [文件与聊天验收](docs/qa-file-lifecycle.md) · [写作演练](docs/qa-writing-rehearsal.md) · [贡献指南](CONTRIBUTING.md)
+## 许可
 
-[MIT](LICENSE)。依赖许可见 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。inleaf 为独立项目，与 Overleaf、OpenAI / Prism、DeepSeek 无隶属关系。
+[MIT](LICENSE) · 第三方依赖许可见 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。inleaf 为独立开源项目，与 Overleaf、OpenAI / ChatGPT、DeepSeek 无隶属关系。

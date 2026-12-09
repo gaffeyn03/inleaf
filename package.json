@@ -39,6 +39,7 @@
     "chatgpt/server.mjs",
     "chatgpt/configure.mjs",
     "chatgpt/install.mjs",
+    "chatgpt/assets/",
     "chatgpt/skills/",
     ".agents/plugins/marketplace.json",
     "chatgpt/web.mjs"
@@ -68,7 +69,8 @@
     "chatgpt": "node chatgpt/server.mjs",
     "chatgpt:configure": "node chatgpt/configure.mjs",
     "chatgpt:install": "node chatgpt/install.mjs",
-    "chatgpt:web": "node chatgpt/web.mjs"
+    "chatgpt:web": "node chatgpt/web.mjs",
+    "macos:app": "node scripts/build-macos-app.mjs"
   },
   "engines": {
     "node": ">=22"

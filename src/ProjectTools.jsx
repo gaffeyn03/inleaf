@@ -9,6 +9,7 @@ export default function ProjectTools({
   project,
   tree,
   capabilities,
+  activeModel,
   request,
   selection,
   active,
@@ -116,7 +117,7 @@ export default function ProjectTools({
             </div>
             <div>
               <dt>当前模型</dt>
-              <dd>{capabilities.model || '未连接'}</dd>
+              <dd>{activeModel || capabilities.model || '未连接'}</dd>
             </div>
           </dl>
         </>

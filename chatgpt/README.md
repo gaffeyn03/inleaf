@@ -1,62 +1,73 @@
-# inleaf · ChatGPT 本地工作台
+# inleaf · ChatGPT / Codex 本地工作台
 
-直接在 inleaf 网页左侧聊天，右侧写作、查看 PDF 和确认 AI 修改。通过官方 Codex App Server 连接本机登录与模型能力，不需要每次到 ChatGPT 客户端选择插件，也不需要另填 OpenAI API key。
+直接在 inleaf 左侧与本机已登录的 **ChatGPT / Codex** 对话，右侧实时编辑 LaTeX、查看编译 PDF 和审阅 Diff。通过官方 **Codex App Server** 复用你本机的登录态、模型与工具能力，无需额外填写 OpenAI API Key。
 
-## 启动网页工作台
+---
 
-需要 Node.js 22+、可用的本机 LaTeX 和支持 App Server 的 Codex CLI。macOS 优先使用 ChatGPT 客户端自带的 CLI；也可设置 `INLEAF_CODEX_PATH` 指向自己的 CLI。当前在客户端附带的 0.167.0-alpha.3.2 验证，其他版本以实际协议兼容性为准。
+## 方式一：macOS 原生独立桌面应用（推荐）
 
-源码安装：
+在 macOS 上可直接将工作台打包为基于系统 WebKit（`WKWebView`）的独立桌面窗口应用（`/Applications/inleaf.app`），无需在 Chrome / Safari 中占用标签页：
+
+```sh
+npm ci --ignore-scripts
+npm run build
+npm run setup:tex   # 若本机已安装 MacTeX / TeX Live 可跳过
+npm run macos:app
+```
+
+使用体验：
+- **双击即用**：展示启动页后自动拉起带 `--auto-port` 的本地服务，并在独立窗口中呈现完整工作台（自动恢复上次打开的论文目录，也支持将任意论文文件夹直接拖放到应用图标上打开）。
+- **完整系统交互**：接通 `⌘C` / `⌘V` / `⌘X` / `⌘Z` / `⌘A`、`⌘R` 刷新、`⌘+`/`⌘-` 缩放，支持系统文件选择器导入文件及原生保存框下载 PDF / ZIP；DOI、Overleaf 导入页等外部链接自动交给系统浏览器打开。
+- **后台常驻与干净退出**：点红叉关闭窗口不中断后台对话，点程序坞（Dock）或顶部菜单栏绿叶图标可随时唤回主窗口、重启服务或查看日志（`~/Library/Logs/inleaf.log`）；按 `⌘Q` 退出时自动清理后台 Node 进程。
+
+---
+
+## 方式二：本地网页工作台（全平台通用）
+
+需要 **Node.js 22+**、本机 **LaTeX** 工具链，以及支持 App Server 的 **Codex CLI**（macOS 自动优先使用 ChatGPT 客户端自带的 CLI，也可通过环境变量 `INLEAF_CODEX_PATH` 手动指定）。尚未登录时，请先在终端运行 `codex login` 或登录 ChatGPT 桌面端。
 
 ```sh
 npm ci --ignore-scripts
 npm run build
 npm run setup:tex
-npm run chatgpt:web -- /absolute/path/to/paper
+npm run chatgpt:web -- /absolute/path/to/paper --auto-port
 ```
 
-下载的 Release 包已包含构建结果和运行依赖，配置好 LaTeX 后直接运行最后一条命令。打开终端打印的本机地址，在左侧“对话”中提问、选择模型与推理等级，支持多轮回复、停止和新建论文对话。尚未登录时，先在本机运行 `codex login`；工作台不会读取或向网页传递登录令牌。
+- **路径参数可选**：不传路径直接运行 `npm run chatgpt:web -- --auto-port` 时，会自动恢复上次打开的项目或展示项目切换弹窗。
+- **端口控制**：默认监听 **`http://127.0.0.1:4399`**；传入 `--auto-port` 会在端口被占用时顺延尝试可用端口，也可通过 `INLEAF_PORT=4400` 固定端口。
+- **自定义会话存储目录**：可用 `--chat-folder /path/to/dir` 或环境变量 `INLEAF_CHAT_HOME` 指定会话 JSON 存储位置（默认保存在 `~/.codex/inleaf/conversations/`）。
 
-模型列表来自当前账号可用的 Codex 模型，不保证与 ChatGPT 普通聊天界面的模型列表相同。论文聊天会关联到以论文文件夹为根目录的本机 Codex 项目，客户端可以打开同一个文件夹，网页和客户端使用相同的线程标识。客户端在该项目中新建的会话及新增历史，会在网页打开对话时同步为本地 JSON；不会导入其他项目的聊天。普通 ChatGPT 云聊天不属于此本地项目机制。会话缓存默认保存在 Codex 数据目录的 `inleaf/conversations/`，每个会话一个 JSON 文件，包含完整消息和线程标识。左侧会话历史可以切换并继续聊天，新建对话保留旧会话；项目中的旧聊天状态会自动迁移保留，不随 Overleaf ZIP 发布。拖动侧栏右边界可调整宽度，也支持选中分隔条后使用左右方向键；宽度在本机记住。
+---
 
-默认地址为 **http://127.0.0.1:4399**。用 `INLEAF_PORT` 可指定其他端口（设为 `0` 则自动分配）；端口已被占用时会明确提示，不会悄悄换地址。
+## 对话与工具能力
 
-可以单独指定会话文件夹，例如放在插件安装目录下：
+- **完整的论文工具闭环**：
+  - `tree` / `read`：浏览项目结构，读取源码、图片或直接渲染查看 PDF。
+  - `inspect_pdf`：将最新编译的 PDF（或项目内任意 PDF）按页码渲染为高清白底 PNG 并提取页面文本（macOS 使用原生 `PDFKit`，Linux 使用 `pdftoppm`），让 Codex 直接查看页边距、行号、公式溢出与排版细节。
+  - `compile` / `diagnostics`：调用本地 TeX 工具链编译并返回结构化诊断与日志。
+  - `propose_edit` / `proposals`：提交单文件或多文件完整修改建议，在工作台审阅或自动应用并支持一键撤销。
+  - `rename` / `create_folder` / `trash`：支持直接重命名/移动文件与文件夹（主文件变化时自动更新配置）、新建目录及移入系统废纸篓。
+- **富文本回复与图片粘贴**：支持 Markdown 渲染、代码块一键复制、点击文内文件路径直接在编辑器打开，以及在输入框直接 **`⌘V` 粘贴截图**或附带图片（最多 4 张）发送给 Codex。
+- **模式感知与自动同步**：工作台的「审阅确认」与「自动应用」模式会实时同步给模型；每轮对话结束后自动刷新文件树、关闭已失效的干净标签页、重载磁盘发生变化的干净文件并更新 PDF 预览。
+- **工作区与联网**：聊天会话以当前论文目录为根目录运行，保留你本机配置的 Codex 插件与联网能力，并在必要时由系统自动完成文件/命令授权；独立的文献核验任务仍运行在隔离的临时会话中，不会污染论文对话历史。
 
-```sh
-npm run chatgpt:web -- /absolute/path/to/paper --chat-folder /absolute/path/to/inleaf/conversations
-```
+---
 
-也可设置 `INLEAF_CHAT_HOME`，供网页入口和客户端 MCP 插件共同使用。切换存储目录不会删除原目录。
+## 方式三：在 ChatGPT / Codex 客户端中调用插件
 
-本地服务只监听回环地址，网页请求检查来源与会话 Cookie。聊天桥接使用私有 stdio，不公开 App Server 控制端口。只向该论文会话提供受限的 inleaf 工具；宿主命令执行关闭，执行环境必须是只读，权限请求不自动放行。AI 可读取、编译和提出 Diff，论文写入仍需在工作台勾选确认，应用前建立恢复点。
-
-## 可选：在 ChatGPT 客户端聊天中调用
-
-如果更习惯在客户端对话中工作，可额外安装本地插件：
+如果有时想直接在 ChatGPT / Codex 客户端对话窗里操作某篇论文，可以安装本地插件：
 
 ```sh
 npm run chatgpt:install -- /absolute/path/to/paper
 ```
 
-它生成本机 `chatgpt/mcp.json`，通过官方 `codex plugin` CLI 注册来源并安装启用。刷新插件页，选择 inleaf 本地来源，在新对话中选择插件。仅运行 `chatgpt:configure` 会生成配置，不会安装。需要保留完整安装目录，切换绑定论文时重跑安装命令；生成配置不进入 Git 或下载包。
+该命令会生成本机 `chatgpt/mcp.json`（不进入 Git 追踪），配置带绿叶品牌图标的 `inleaf@inleaf-local` 本地插件并注册到 Codex：
+- 提供 `project_tree`、`read_file`、`inspect_pdf`、`compile`、`diagnostics`、`propose_edit`、`pending_edits` 7 个 MCP 工具，并附带 `workbenchUrl` 供随时切回工作台审阅 Diff 与查看 PDF。
+- 切换绑定论文时重新运行一次 `chatgpt:install` 即可；需要长时间完整编辑体验，仍推荐直接使用上面的独立桌面应用或 `chatgpt:web`。
 
-工具包括 `project_tree`、`read_file`、`compile`、`diagnostics`、`propose_edit`、`pending_edits`。工具返回本机工作台地址，用它看 PDF 和确认 Diff。没有远程 `apply`、`save` 或 `delete` 工具。当前使用 stdio 的本地插件，不是公开商店上架；普通网页聊天不能启动本机进程。
+---
 
-MCP 客户端关闭后，它启动的临时工作台也会结束；要持续在浏览器工作，使用上面的 `chatgpt:web` 独立启动方式。
+## 安全性与数据说明
 
-## 使用边界
-
-联网聊天会将用户输入及工具读取的论文内容发送给所连接的模型。离线编辑和已安装宏包的本地编译仍可使用。
-
-文献面板可以独立选择当前 Codex 账号可用的核验模型与思考强度。核验结合 Crossref、DOI 注册记录和 Codex 内置网页检索，优先读取出版社、期刊、会议和预印本来源，再由所选模型判读作者缩写、姓名顺序和发表版本差异。每条结论保留字段对照与来源，批量核验时已经展开的内容保持展开。核验任务使用临时会话，不写入论文聊天历史。只有网页工具实际返回或打开的 URL 才能成为检索证据，核验会发送所选书目信息。
-
-如果运行环境设置了 `DEEPSEEK_API_KEY`，检索也可复用 DeepSeek Search/Fetch，接口失败时回退到 Codex 网页检索。未登录或模型不可用时仍可使用元数据核验。检索不到来源不等于文献虚构。
-
-集成依据 [官方 App Server 文档](https://learn.chatgpt.com/docs/app-server) 与 [本地插件配置](https://developers.openai.com/plugins/build/plugins#install-a-local-plugin-manually)。验证结果见 [文件与聊天验收](../docs/qa-file-lifecycle.md)。
-
-## 工作目录与记录目录
-
-聊天“工作目录”可以单独指定，与论文源目录、记录存储目录不是同一概念。在设置中展开“聊天设置”，点击“选择文件夹”调用系统选择器；“在 Codex 中打开”使用官方 CLI 打开该文件夹。新轮次使用所选 cwd，原始记录由 Codex 管理，inleaf 历史缓存默认位于 `~/.codex/inleaf/conversations/`。论文目录只保存关联信息，旧 JSON 副本不会自动删除。
-
-**客户端左栏限制：** 此版本客户端的侧栏项目关联与 App Server projectId 是两套机制；设置 projectId 不保证左栏自动归组。网页新建的会话仍可能需要在客户端移入已打开的文件夹项目。之前 0.8.1 对“自动归组”的描述不准确，以此说明为准。
+- 本地服务仅监听 `127.0.0.1` 回环地址，所有网页接口校验 `Host`、`Origin` 与会话 `HttpOnly Cookie`，Codex App Server 通信走私有 stdio，不向网页暴露任何认证令牌或控制端口。
+- 网页端支持按论文切换关联的「聊天工作目录」（设置 → 聊天设置）和同步客户端在同一论文文件夹中创建的会话历史，详见 [文件与聊天验收](../docs/qa-file-lifecycle.md)。

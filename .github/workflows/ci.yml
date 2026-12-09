@@ -5,6 +5,7 @@ permissions:
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -16,8 +17,8 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run build
-      - name: Install TeX for compilation integration test
+      - name: Install TeX and PDF tools for integration tests
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y texlive-latex-base latexmk
+        run: sudo apt-get update && sudo apt-get install -y texlive-latex-base latexmk poppler-utils
       - run: npm test
       - run: node scripts/setup.mjs --help

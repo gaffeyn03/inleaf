@@ -106,12 +106,33 @@ export function createSearchPanel(view) {
       ),
     });
   }
+  let composing = false;
+  let compositionEndedAt = 0;
+  for (const input of [find, replace]) {
+    input.addEventListener('compositionstart', () => {
+      composing = true;
+    });
+    input.addEventListener('compositionend', () => {
+      composing = false;
+      compositionEndedAt = Date.now();
+    });
+  }
   find.oninput = replace.oninput = change;
   dom.onkeydown = (event) => {
+    const ime =
+      composing ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.key === 'Process' ||
+      Date.now() - compositionEndedAt < 100;
     if (event.key === 'Escape') {
       closeSearchPanel(view);
       view.focus();
-    } else if (event.key === 'Enter' && (event.target === find || event.target === replace)) {
+    } else if (
+      event.key === 'Enter' &&
+      !ime &&
+      (event.target === find || event.target === replace)
+    ) {
       if (event.target === replace) replaceNext(view);
       else (event.shiftKey ? findPrevious : findNext)(view);
     } else return;

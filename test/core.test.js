@@ -24,6 +24,7 @@ import {
   snapshotPublished,
   loadPublishedBaseline,
   assertEditablePath,
+  readProjectFile,
 } from '../lib/project.js';
 import { applyTransaction, currentBytes, hash, recoverTransactions } from '../lib/transaction.js';
 import { collectContext, materializeEdits, proposeWithModel, ProposalStore } from '../lib/ai.js';
@@ -781,6 +782,196 @@ test('DSH conversation sessions create, resume and inject project context', asyn
   assert.notEqual(next.sessionId, first.sessionId);
   assert.equal(created.length, 2);
   await fresh.dispose();
+});
+test('editor reads can disable the text limit and binary previews do not load bytes', async () => {
+  const textPath = join(root, 'large-editor.tex');
+  const text = 'x'.repeat(2 * 1024 * 1024 + 1024);
+  await writeFile(textPath, text);
+  const unlimited = await readProjectFile(root, 'large-editor.tex', 0);
+  assert.equal(unlimited.binary, false);
+  assert.equal(unlimited.text.length, text.length);
+  await assert.rejects(
+    () => readProjectFile(root, 'large-editor.tex', 2 * 1024 * 1024),
+    /editor limit/,
+  );
+  const pdfPath = join(root, 'large-preview.pdf');
+  await writeFile(pdfPath, Buffer.alloc(3 * 1024 * 1024));
+  const preview = await readProjectFile(root, 'large-preview.pdf', 2 * 1024 * 1024);
+  assert.equal(preview.binary, true);
+  assert.equal(preview.kind, 'pdf');
+  await rm(textPath);
+  await rm(pdfPath);
+});
+test('batch proposal apply, discard, one-click undo, deleteFile project update and multi-file propose_edit', async () => {
+  const batchRoot = join(temporary, 'batch-proposals');
+  await mkdir(batchRoot);
+  const { id: pid } = (await action('open', { path: batchRoot })).project;
+  await writeFile(join(batchRoot, 'main.tex'), '\\documentclass{article}\n\\begin{document}\nOld\n\\end{document}\n');
+  await writeFile(join(batchRoot, 'sec.tex'), 'Original section\n');
+  const refreshed = await action('refresh', { id: pid });
+  assert.equal(refreshed.project.mainFile, 'main.tex');
+
+  const p1 = await tool.execute({
+    action: 'propose_edit',
+    projectId: pid,
+    path: 'main.tex',
+    content: '\\documentclass{article}\n\\begin{document}\nNew\n\\end{document}\n',
+    summary: 'Update main',
+  });
+  const p2 = await tool.execute({
+    action: 'propose_edit',
+    projectId: pid,
+    edits: [
+      { path: 'sec.tex', content: 'Updated section\n' },
+      { path: 'extra.tex', content: 'Brand new file\n' },
+    ],
+    summary: 'Update sec and add extra',
+  });
+  assert.ok(p1.data.proposalId);
+  assert.deepEqual(p2.data.paths, ['sec.tex', 'extra.tex']);
+  assert.equal(tool.parameters.properties.action.enum.includes('applyProposals'), false);
+
+  const applied = await action('applyProposals', { id: pid });
+  assert.equal(applied.applied.length, 3);
+  assert.ok(applied.backupId);
+  assert.equal(applied.remaining.length, 0);
+  assert.match(await readFile(join(batchRoot, 'main.tex'), 'utf8'), /New/);
+  assert.equal(await readFile(join(batchRoot, 'sec.tex'), 'utf8'), 'Updated section\n');
+  assert.equal(await readFile(join(batchRoot, 'extra.tex'), 'utf8'), 'Brand new file\n');
+
+  const undone = await action('undoBackup', {
+    id: pid,
+    backupId: applied.backupId,
+    paths: applied.applied,
+  });
+  assert.ok(undone.deleted.includes('extra.tex'));
+  assert.match(await readFile(join(batchRoot, 'main.tex'), 'utf8'), /Old/);
+  assert.equal(await readFile(join(batchRoot, 'sec.tex'), 'utf8'), 'Original section\n');
+  await assert.rejects(readFile(join(batchRoot, 'extra.tex')));
+
+  await tool.execute({
+    action: 'propose_edit',
+    projectId: pid,
+    path: 'sec.tex',
+    content: 'Discard me\n',
+  });
+  const discarded = await action('discardProposals', { id: pid });
+  assert.equal(discarded.discarded, 1);
+  assert.equal(discarded.remaining.length, 0);
+
+  const delResult = await action('deleteFile', { id: pid, path: 'main.tex' });
+  assert.equal(delResult.project.mainFile, 'sec.tex');
+});
+test('icon.svg asset is served and pickDirectory does not block recent/models', async () => {
+  let releasePicker;
+  const pickerRoutes = new Map();
+  const pickerCleanups = [];
+  const pickerCtx = {
+    connection: { requestRejection: () => undefined },
+    webServer: {
+      register(route) {
+        pickerRoutes.set(route.path, route);
+        return () => {};
+      },
+    },
+    tools: { register: () => () => {} },
+    inject(names, callback) {
+      if (names.every((name) => this[name])) callback(this);
+    },
+    effect(callback) {
+      const cleanup = callback();
+      if (typeof cleanup === 'function') pickerCleanups.push(cleanup);
+    },
+  };
+  apply(pickerCtx, {}, {
+    pickDirectory: () => new Promise((resolve) => { releasePicker = () => resolve(null); }),
+  });
+  try {
+    const assetReq = { url: '/plugins/dsh-inleaf/assets/icon.svg', headers: { host: 'localhost' } };
+    let assetStatus = 0;
+    let assetHeaders = {};
+    const assetChunks = [];
+    const { PassThrough } = await import('node:stream');
+    const res = new PassThrough();
+    res.writeHead = (s, h) => { assetStatus = s; assetHeaders = h; };
+    res.on('data', (c) => assetChunks.push(c));
+    await new Promise((resolve) => {
+      res.on('finish', resolve);
+      pickerRoutes.get('/plugins/dsh-inleaf/assets').handler(assetReq, res);
+    });
+    assert.equal(assetStatus, 200);
+    assert.match(assetHeaders['content-type'], /image\/svg\+xml/);
+    assert.match(Buffer.concat(assetChunks).toString('utf8'), /<svg/);
+
+    const callApi = async (act) => {
+      const req = Readable.from([Buffer.from(JSON.stringify({ action: act, params: {} }))]);
+      req.headers = { host: 'localhost' };
+      req.method = 'POST';
+      let body;
+      await pickerRoutes.get('/plugins/dsh-inleaf/api').handler(req, {
+        writeHead() {},
+        end(v) { body = JSON.parse(v.toString()); },
+      });
+      return body;
+    };
+    const pendingPick = callApi('pickDirectory');
+    const recentResp = await callApi('recent');
+    assert.equal(recentResp.ok, true);
+    releasePicker();
+    await pendingPick;
+  } finally {
+    for (const cleanup of pickerCleanups.reverse()) cleanup();
+  }
+});
+
+test('inleaf agent tool supports create_folder, rename (with mainFile update), and trash', async () => {
+  const folder = join(temporary, 'tool-file-ops');
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, 'paper.tex'), '\\documentclass{article}\\begin{document}Hi\\end{document}\n');
+  const opened = await tool.execute({ action: 'open', path: folder });
+  const projectId = opened.data.project.id;
+
+  const mk = await tool.execute({ action: 'create_folder', projectId, path: 'sections' });
+  assert.equal(mk.ok, true);
+  assert.equal(mk.data.path, 'sections');
+
+  const ren = await tool.execute({
+    action: 'rename',
+    projectId,
+    from: 'paper.tex',
+    to: 'sections/main.tex',
+  });
+  assert.equal(ren.ok, true);
+  assert.equal(ren.data.from, 'paper.tex');
+  assert.equal(ren.data.to, 'sections/main.tex');
+  assert.equal(ren.data.mainFile, 'sections/main.tex');
+
+  const treeAfterRename = await tool.execute({ action: 'tree', projectId });
+  assert.ok(treeAfterRename.data.files.some((f) => f.path === 'sections/main.tex'));
+  assert.ok(!treeAfterRename.data.files.some((f) => f.path === 'paper.tex'));
+
+  const recycledBefore = recycled.length;
+  const trashed = await tool.execute({ action: 'trash', projectId, path: 'sections/main.tex' });
+  assert.equal(trashed.ok, true);
+  assert.equal(trashed.data.systemTrash, true);
+  assert.equal(recycled.length, recycledBefore + 1);
+
+  // Extended text extensions & extensionless files in materializeEdits + PDF mtime discovery on refresh
+  await writeFile(join(folder, 'main.tex'), '\\documentclass{article}\\begin{document}Hi\\end{document}\n');
+  await writeFile(join(folder, 'main.pdf'), '%PDF-1.4\n%%EOF\n');
+  const scriptProp = await tool.execute({
+    action: 'propose_edit',
+    projectId,
+    edits: [
+      { path: 'Makefile', content: 'all:\n\tpdflatex main.tex\n' },
+      { path: 'scripts/plot.py', content: 'print("ok")\n' },
+    ],
+  });
+  assert.equal(scriptProp.ok, true);
+  assert.deepEqual(scriptProp.data.paths, ['Makefile', 'scripts/plot.py']);
+
+  const refreshed = await action('refresh', { id: projectId });
+  assert.equal(typeof refreshed.pdfMtimeMs, 'number');
 });
 test.after(async () => {
   for (const cleanup of cleanups.reverse()) cleanup();

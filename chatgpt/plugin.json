@@ -9,7 +9,11 @@
     "com.openai": {
       "interface": {
         "displayName": "inleaf",
-        "shortDescription": "本地 LaTeX 写作、编译与可确认的 AI 修改"
+        "shortDescription": "本地 LaTeX 写作、编译与可确认的 AI 修改",
+        "brandColor": "#00562d",
+        "composerIcon": "./assets/inleaf-color.svg",
+        "logo": "./assets/inleaf-color.svg",
+        "logoDark": "./assets/inleaf-dark.svg"
       }
     }
   }

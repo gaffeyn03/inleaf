@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="inleaf">
+  <path class="leaf" fill="#6ac52a" d="M16 45C5 21 25 8 51 7C52 30 42 46 23 46L37 22C27 30 21 38 16 45Z"/>
+  <rect class="stem" x="14" y="55" width="22" height="62" rx="11" fill="#00562d"/>
+  <path class="arch" d="M52 106V74C52 55 65 42 83 42S114 55 114 74V106" fill="none" stroke="#00562d" stroke-width="22" stroke-linecap="round"/>
+</svg>
